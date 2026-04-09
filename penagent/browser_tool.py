@@ -409,6 +409,14 @@ class AgentBrowserTool:
         try:
             parsed = json.loads(stdout)
         except json.JSONDecodeError:
+            if "--json" in command:
+                return {
+                    "success": False,
+                    "reason": "command-failed",
+                    "error": "invalid-json-output",
+                    "stdout": stdout,
+                    "stderr": stderr,
+                }
             return {"success": True, "data": {"raw": stdout}}
 
         if isinstance(parsed, dict) and "success" in parsed:

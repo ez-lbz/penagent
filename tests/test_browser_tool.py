@@ -463,6 +463,22 @@ class AgentBrowserToolTests(unittest.TestCase):
 
 
 class RunCommandTests(unittest.TestCase):
+    def test_run_command_rejects_non_json_stdout_for_json_commands(self):
+        tool = AgentBrowserTool()
+        completed = subprocess.CompletedProcess(
+            args=["agent-browser", "eval", "--json"],
+            returncode=0,
+            stdout="plain text output",
+            stderr="",
+        )
+
+        with patch("subprocess.run", return_value=completed):
+            result = tool._run_command(["agent-browser", "eval", "--json"], timeout_seconds=5)
+
+        self.assertFalse(result["success"])
+        self.assertEqual("command-failed", result["reason"])
+        self.assertIn("plain text output", result["stdout"])
+
     def test_run_command_returns_timeout_contract(self):
         tool = AgentBrowserTool()
         timeout_error = subprocess.TimeoutExpired(cmd=["agent-browser"], timeout=5, stderr="cli timeout")
@@ -504,6 +520,31 @@ class RunCommandTests(unittest.TestCase):
             result = tool._run_command(["agent-browser", "eval"], timeout_seconds=5)
 
         self.assertEqual({"success": True, "data": {"raw": "plain text output"}}, result)
+
+    def test_execute_rejects_invalid_json_stdout_from_json_command(self):
+        tool = AgentBrowserTool(cli_exists=True)
+        responses = [
+            subprocess.CompletedProcess(
+                args=["agent-browser", "open", "http://target.local", "--json"],
+                returncode=0,
+                stdout="not json",
+                stderr="",
+            )
+        ]
+
+        with patch("subprocess.run", side_effect=responses):
+            response = tool.execute(
+                ActionRequest(
+                    tool_name="browser",
+                    scenario="recon:homepage",
+                    objective="collect homepage",
+                    payload={"target": "http://target.local"},
+                )
+            )
+
+        self.assertFalse(response.success)
+        self.assertEqual("navigation-failed", response.reason)
+        self.assertIn("not json", response.evidence)
 
 
 if __name__ == "__main__":

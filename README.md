@@ -105,7 +105,7 @@ agent-browser install
 
 Current browser execution relies on these CLI commands:
 
-- `open`
+- `open <url> --json`
 - `snapshot -i -c -d 5 --json`
 - `get title --json`
 - `get url --json`
