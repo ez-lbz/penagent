@@ -30,6 +30,32 @@ class AgentBrowserToolTests(unittest.TestCase):
         self.assertFalse(response.success)
         self.assertEqual("tool-missing", response.reason)
 
+    def test_maps_open_timeout_to_navigation_failed(self):
+        executor = FakeExecutor(
+            responses=[
+                {"success": False, "reason": "timeout", "data": {}},
+            ]
+        )
+        tool = AgentBrowserTool(
+            cli_command="agent-browser",
+            executor=executor,
+            cli_exists=True,
+        )
+
+        response = tool.execute(
+            ActionRequest(
+                tool_name="browser",
+                scenario="recon:homepage",
+                objective="collect homepage",
+                payload={"target": "http://target.local"},
+            )
+        )
+
+        self.assertFalse(response.success)
+        self.assertEqual("navigation-failed", response.reason)
+        self.assertIn("timeout", response.evidence)
+        self.assertEqual(1, len(executor.calls))
+
     def test_returns_navigation_failed_when_open_command_fails(self):
         executor = FakeExecutor(
             responses=[
@@ -54,6 +80,34 @@ class AgentBrowserToolTests(unittest.TestCase):
         self.assertFalse(response.success)
         self.assertEqual("navigation-failed", response.reason)
         self.assertEqual(1, len(executor.calls))
+
+    def test_maps_snapshot_timeout_to_command_failed(self):
+        executor = FakeExecutor(
+            responses=[
+                {"success": True, "data": {}},
+                {"success": True, "data": {"title": "Portal"}},
+                {"success": True, "data": {"url": "http://target.local/"}},
+                {"success": False, "reason": "timeout", "data": {}},
+            ]
+        )
+        tool = AgentBrowserTool(
+            cli_command="agent-browser",
+            executor=executor,
+            cli_exists=True,
+        )
+
+        response = tool.execute(
+            ActionRequest(
+                tool_name="browser",
+                scenario="recon:homepage",
+                objective="collect homepage",
+                payload={"target": "http://target.local"},
+            )
+        )
+
+        self.assertFalse(response.success)
+        self.assertEqual("command-failed", response.reason)
+        self.assertIn("timeout", response.evidence)
 
     def test_returns_command_failed_when_snapshot_command_fails(self):
         executor = FakeExecutor(

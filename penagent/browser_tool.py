@@ -150,15 +150,24 @@ class AgentBrowserTool:
         if result.get("success"):
             return result
 
-        reason = str(result.get("reason") or failure_reason)
         evidence = self._build_failure_evidence(command, result)
-        raise BrowserCommandFailure(reason=reason, evidence=evidence)
+        raise BrowserCommandFailure(reason=failure_reason, evidence=evidence)
 
     def _build_failure_evidence(self, command: list[str], result: dict) -> str:
-        detail = result.get("message") or result.get("error") or result.get("data") or ""
-        if detail:
-            return f"browser command failed: {' '.join(command[1:3])} {detail}".strip()
-        return f"browser command failed: {' '.join(command[1:3])}".strip()
+        details: list[str] = []
+        for key in ("reason", "message", "error"):
+            value = result.get(key)
+            if value:
+                details.append(str(value))
+        data = result.get("data")
+        if data:
+            details.append(str(data))
+
+        detail_text = " | ".join(details)
+        prefix = f"browser command failed: {' '.join(command[1:3])}"
+        if detail_text:
+            return f"{prefix} {detail_text}".strip()
+        return prefix
 
     def _select_follow_up_links(self, target: str, page: PageSnapshot) -> list[str]:
         selected: list[str] = []
