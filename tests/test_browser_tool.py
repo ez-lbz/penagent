@@ -23,12 +23,64 @@ class AgentBrowserToolTests(unittest.TestCase):
             ActionRequest(
                 tool_name="browser",
                 scenario="recon:homepage",
-                objective="收集首页特征并建立首轮攻击面",
+                objective="collect homepage",
                 payload={"target": "http://target.local"},
             )
         )
         self.assertFalse(response.success)
         self.assertEqual("tool-missing", response.reason)
+
+    def test_returns_navigation_failed_when_open_command_fails(self):
+        executor = FakeExecutor(
+            responses=[
+                {"success": False, "reason": "navigation-failed", "data": {}},
+            ]
+        )
+        tool = AgentBrowserTool(
+            cli_command="agent-browser",
+            executor=executor,
+            cli_exists=True,
+        )
+
+        response = tool.execute(
+            ActionRequest(
+                tool_name="browser",
+                scenario="recon:homepage",
+                objective="collect homepage",
+                payload={"target": "http://target.local"},
+            )
+        )
+
+        self.assertFalse(response.success)
+        self.assertEqual("navigation-failed", response.reason)
+        self.assertEqual(1, len(executor.calls))
+
+    def test_returns_command_failed_when_snapshot_command_fails(self):
+        executor = FakeExecutor(
+            responses=[
+                {"success": True, "data": {}},
+                {"success": True, "data": {"title": "Portal"}},
+                {"success": True, "data": {"url": "http://target.local/"}},
+                {"success": False, "reason": "command-failed", "data": {}},
+            ]
+        )
+        tool = AgentBrowserTool(
+            cli_command="agent-browser",
+            executor=executor,
+            cli_exists=True,
+        )
+
+        response = tool.execute(
+            ActionRequest(
+                tool_name="browser",
+                scenario="recon:homepage",
+                objective="collect homepage",
+                payload={"target": "http://target.local"},
+            )
+        )
+
+        self.assertFalse(response.success)
+        self.assertEqual("command-failed", response.reason)
 
     def test_extracts_flag_and_same_origin_attack_surfaces(self):
         executor = FakeExecutor(
@@ -36,7 +88,12 @@ class AgentBrowserToolTests(unittest.TestCase):
                 {"success": True, "data": {}},
                 {"success": True, "data": {"title": "Portal"}},
                 {"success": True, "data": {"url": "http://target.local/"}},
-                {"success": True, "data": {"snapshot": "- link \"View\" [ref=e1]\\n- textbox \"id\" [ref=e2]"}},
+                {
+                    "success": True,
+                    "data": {
+                        "snapshot": "- link \"View\" [ref=e1]\\n- textbox \"id\" [ref=e2]"
+                    },
+                },
                 {
                     "success": True,
                     "data": {
@@ -70,13 +127,17 @@ class AgentBrowserToolTests(unittest.TestCase):
                 },
             ]
         )
-        tool = AgentBrowserTool(cli_command="agent-browser", executor=executor, cli_exists=True)
+        tool = AgentBrowserTool(
+            cli_command="agent-browser",
+            executor=executor,
+            cli_exists=True,
+        )
 
         response = tool.execute(
             ActionRequest(
                 tool_name="browser",
                 scenario="recon:homepage",
-                objective="收集首页特征并建立首轮攻击面",
+                objective="collect homepage",
                 payload={"target": "http://target.local"},
             )
         )
@@ -88,6 +149,47 @@ class AgentBrowserToolTests(unittest.TestCase):
         self.assertIn("view?id=1", response.evidence)
         self.assertNotIn("evil.local", response.evidence)
         self.assertTrue(any(command[1] == "snapshot" for command, _ in executor.calls))
+
+    def test_ignores_off_origin_parameter_links_for_attack_surface(self):
+        executor = FakeExecutor(
+            responses=[
+                {"success": True, "data": {}},
+                {"success": True, "data": {"title": "Landing"}},
+                {"success": True, "data": {"url": "http://target.local/"}},
+                {"success": True, "data": {"snapshot": "- link \"Offsite\" [ref=e1]"}},
+                {
+                    "success": True,
+                    "data": {
+                        "result": {
+                            "body_text": "hello world",
+                            "links": [
+                                {"href": "http://evil.local/view?id=1", "text": "offsite"}
+                            ],
+                            "forms": [],
+                            "scripts": [],
+                        }
+                    },
+                },
+            ]
+        )
+        tool = AgentBrowserTool(
+            cli_command="agent-browser",
+            executor=executor,
+            cli_exists=True,
+        )
+
+        response = tool.execute(
+            ActionRequest(
+                tool_name="browser",
+                scenario="recon:homepage",
+                objective="collect homepage",
+                payload={"target": "http://target.local"},
+            )
+        )
+
+        self.assertTrue(response.success)
+        self.assertNotIn("parameter-injection", response.attack_surfaces)
+        self.assertEqual(["homepage-no-entry"], response.attack_surfaces)
 
     def test_marks_homepage_no_entry_when_nothing_useful_is_found(self):
         executor = FakeExecutor(
@@ -109,13 +211,17 @@ class AgentBrowserToolTests(unittest.TestCase):
                 },
             ]
         )
-        tool = AgentBrowserTool(cli_command="agent-browser", executor=executor, cli_exists=True)
+        tool = AgentBrowserTool(
+            cli_command="agent-browser",
+            executor=executor,
+            cli_exists=True,
+        )
 
         response = tool.execute(
             ActionRequest(
                 tool_name="browser",
                 scenario="recon:homepage",
-                objective="收集首页特征并建立首轮攻击面",
+                objective="collect homepage",
                 payload={"target": "http://target.local"},
             )
         )

@@ -38,6 +38,12 @@ class PageSnapshot:
     scripts: list[str]
 
 
+@dataclass(slots=True)
+class BrowserCommandFailure(Exception):
+    reason: str
+    evidence: str
+
+
 class AgentBrowserTool:
     def __init__(
         self,
@@ -69,10 +75,17 @@ class AgentBrowserTool:
                 reason="tool-missing",
             )
 
-        first_page = self._collect_page(target)
-        pages = [first_page]
-        for link in self._select_follow_up_links(target, first_page)[: self.max_pages - 1]:
-            pages.append(self._collect_page(link))
+        try:
+            first_page = self._collect_page(target)
+            pages = [first_page]
+            for link in self._select_follow_up_links(target, first_page)[: self.max_pages - 1]:
+                pages.append(self._collect_page(link))
+        except BrowserCommandFailure as failure:
+            return ToolResponse(
+                success=False,
+                evidence=failure.evidence,
+                reason=failure.reason,
+            )
 
         combined_text = "\n".join(
             f"{page.title}\n{page.body_text}\n{page.snapshot}" for page in pages
@@ -93,22 +106,25 @@ class AgentBrowserTool:
         return shutil.which(self.cli_command) is not None
 
     def _collect_page(self, url: str) -> PageSnapshot:
-        self.executor([self.cli_command, "open", url, "--json"], self.command_timeout_seconds)
-        title_data = self.executor(
+        self._execute_browser_command(
+            [self.cli_command, "open", url, "--json"],
+            failure_reason="navigation-failed",
+        )
+        title_data = self._execute_browser_command(
             [self.cli_command, "get", "title", "--json"],
-            self.command_timeout_seconds,
+            failure_reason="command-failed",
         )
-        url_data = self.executor(
+        url_data = self._execute_browser_command(
             [self.cli_command, "get", "url", "--json"],
-            self.command_timeout_seconds,
+            failure_reason="command-failed",
         )
-        snapshot_data = self.executor(
+        snapshot_data = self._execute_browser_command(
             [self.cli_command, "snapshot", "-i", "-c", "-d", "5", "--json"],
-            self.command_timeout_seconds,
+            failure_reason="command-failed",
         )
-        eval_data = self.executor(
+        eval_data = self._execute_browser_command(
             [self.cli_command, "eval", JS_PAGE_PROBE, "--json"],
-            self.command_timeout_seconds,
+            failure_reason="command-failed",
         )
 
         title = str(title_data.get("data", {}).get("title", ""))
@@ -125,12 +141,30 @@ class AgentBrowserTool:
             scripts=[str(item) for item in probe_result.get("scripts", [])],
         )
 
+    def _execute_browser_command(
+        self,
+        command: list[str],
+        failure_reason: str,
+    ) -> dict:
+        result = self.executor(command, self.command_timeout_seconds)
+        if result.get("success"):
+            return result
+
+        reason = str(result.get("reason") or failure_reason)
+        evidence = self._build_failure_evidence(command, result)
+        raise BrowserCommandFailure(reason=reason, evidence=evidence)
+
+    def _build_failure_evidence(self, command: list[str], result: dict) -> str:
+        detail = result.get("message") or result.get("error") or result.get("data") or ""
+        if detail:
+            return f"browser command failed: {' '.join(command[1:3])} {detail}".strip()
+        return f"browser command failed: {' '.join(command[1:3])}".strip()
+
     def _select_follow_up_links(self, target: str, page: PageSnapshot) -> list[str]:
-        origin = self._origin(target)
         selected: list[str] = []
         for item in page.links:
             href = urljoin(page.url, str(item.get("href", "")))
-            if not href or self._origin(href) != origin:
+            if not href or not self._is_same_origin(target, href):
                 continue
             if "?" in href or any(keyword in href.lower() for keyword in SUSPICIOUS_PATH_KEYWORDS):
                 if href not in selected:
@@ -140,12 +174,16 @@ class AgentBrowserTool:
     def _detect_attack_surfaces(self, pages: list[PageSnapshot]) -> list[str]:
         found: list[str] = []
         has_parameter = any(
-            "?" in str(link.get("href", ""))
+            self._is_same_origin(page.url, str(link.get("href", "")))
+            and "?" in urljoin(page.url, str(link.get("href", "")))
             for page in pages
             for link in page.links
         ) or any(
-            str(form.get("method", "")).lower() == "get"
-            or "id" in [str(name).lower() for name in form.get("inputs", [])]
+            self._is_same_origin(page.url, str(form.get("action", "")) or page.url)
+            and (
+                str(form.get("method", "")).lower() == "get"
+                or "id" in [str(name).lower() for name in form.get("inputs", [])]
+            )
             for page in pages
             for form in page.forms
         )
@@ -175,6 +213,10 @@ class AgentBrowserTool:
     def _build_evidence(self, first_page: PageSnapshot, pages: list[PageSnapshot]) -> str:
         links = ", ".join(self._select_follow_up_links(first_page.url, first_page))
         return f"visited={len(pages)} title={first_page.title} links={links}".strip()
+
+    def _is_same_origin(self, base_url: str, candidate_url: str) -> bool:
+        resolved = urljoin(base_url, candidate_url)
+        return bool(resolved) and self._origin(base_url) == self._origin(resolved)
 
     def _origin(self, value: str) -> str:
         parsed = urlparse(value)
