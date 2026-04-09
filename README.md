@@ -13,10 +13,11 @@ Implemented:
 - Structured evidence records.
 - Execution trace export (`jsonl`).
 - Platform client alignment for both HTTP API and MCP.
+- Real browser integration for `api`/`mcp` via `agent-browser`.
 
 Not implemented yet:
 
-- Real browser/Kali exploitation toolchain integration.
+- Real dirscan/sqlmap/Kali exploitation toolchain integration.
 - Multi-zone unlock/score orchestration logic.
 - Asset graph / credential graph / session graph.
 
@@ -90,10 +91,34 @@ Environment variables are also supported:
 - `PENAGENT_MCP_URL`
 - `PENAGENT_AGENT_TOKEN`
 
+## Agent Browser Setup
+
+`api` and `mcp` backends now use `agent-browser` as the real webpage interaction tool.
+`demo` backend still uses scripted browser behavior for deterministic local demos.
+
+Install CLI locally before running `api`/`mcp`:
+
+```bash
+npm install -g agent-browser
+agent-browser install
+```
+
+Current browser execution relies on these CLI commands:
+
+- `open`
+- `snapshot -i -c -d 5 --json`
+- `get title --json`
+- `get url --json`
+- `eval <js> --json`
+
+If the CLI is missing, execution does not silently fall back. It returns reason `tool-missing`
+with evidence containing `agent-browser CLI not found`.
+
 ## Important Current Limitation
 
-For `api` and `mcp` backends, reconnaissance/exploitation tools are still placeholder scripted adapters.
-The platform integration path is aligned, but real attack execution modules are not wired in yet.
+Real browser execution is already wired in for `api` and `mcp`.
+Other reconnaissance/exploitation modules (for example `dirscan`, `sqlmap`, and Kali exploitation toolchain)
+are still placeholder scripted adapters and not fully integrated yet.
 
 ## Package Layout
 
