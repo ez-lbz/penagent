@@ -1,12 +1,76 @@
-﻿import unittest
+import unittest
 
 from penagent.browser_tool import AgentBrowserTool
 from penagent.models import ActionRequest
 
 
+class FakeExecutor:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def __call__(self, command, timeout_seconds):
+        self.calls.append((command, timeout_seconds))
+        if not self.responses:
+            raise AssertionError("unexpected browser command")
+        return self.responses.pop(0)
+
+
 class AgentBrowserToolTests(unittest.TestCase):
     def test_returns_tool_missing_when_cli_is_unavailable(self):
         tool = AgentBrowserTool(cli_command="missing-agent-browser")
+        response = tool.execute(
+            ActionRequest(
+                tool_name="browser",
+                scenario="recon:homepage",
+                objective="收集首页特征并建立首轮攻击面",
+                payload={"target": "http://target.local"},
+            )
+        )
+        self.assertFalse(response.success)
+        self.assertEqual("tool-missing", response.reason)
+
+    def test_extracts_flag_and_same_origin_attack_surfaces(self):
+        executor = FakeExecutor(
+            responses=[
+                {"success": True, "data": {}},
+                {"success": True, "data": {"title": "Portal"}},
+                {"success": True, "data": {"url": "http://target.local/"}},
+                {"success": True, "data": {"snapshot": "- link \"View\" [ref=e1]\\n- textbox \"id\" [ref=e2]"}},
+                {
+                    "success": True,
+                    "data": {
+                        "result": {
+                            "body_text": "Welcome flag{demo-123}",
+                            "links": [
+                                {"href": "http://target.local/view?id=1", "text": "view"},
+                                {"href": "http://evil.local/phish", "text": "offsite"},
+                            ],
+                            "forms": [
+                                {"method": "get", "action": "/search", "inputs": ["id"]}
+                            ],
+                            "scripts": ["/static/app.js?sign=abc"],
+                        }
+                    },
+                },
+                {"success": True, "data": {}},
+                {"success": True, "data": {"title": "Record"}},
+                {"success": True, "data": {"url": "http://target.local/view?id=1"}},
+                {"success": True, "data": {"snapshot": "- text \"record\" [ref=e3]"}},
+                {
+                    "success": True,
+                    "data": {
+                        "result": {
+                            "body_text": "still here",
+                            "links": [],
+                            "forms": [],
+                            "scripts": [],
+                        }
+                    },
+                },
+            ]
+        )
+        tool = AgentBrowserTool(cli_command="agent-browser", executor=executor, cli_exists=True)
 
         response = tool.execute(
             ActionRequest(
@@ -17,9 +81,49 @@ class AgentBrowserToolTests(unittest.TestCase):
             )
         )
 
-        self.assertFalse(response.success)
-        self.assertEqual("tool-missing", response.reason)
-        self.assertIn("agent-browser", response.evidence)
+        self.assertTrue(response.success)
+        self.assertEqual("flag{demo-123}", response.flag)
+        self.assertIn("parameter-injection", response.attack_surfaces)
+        self.assertIn("frontend-signature", response.attack_surfaces)
+        self.assertIn("view?id=1", response.evidence)
+        self.assertNotIn("evil.local", response.evidence)
+        self.assertTrue(any(command[1] == "snapshot" for command, _ in executor.calls))
+
+    def test_marks_homepage_no_entry_when_nothing_useful_is_found(self):
+        executor = FakeExecutor(
+            responses=[
+                {"success": True, "data": {}},
+                {"success": True, "data": {"title": "Landing"}},
+                {"success": True, "data": {"url": "http://target.local/"}},
+                {"success": True, "data": {"snapshot": "- text \"hello\" [ref=e1]"}},
+                {
+                    "success": True,
+                    "data": {
+                        "result": {
+                            "body_text": "hello world",
+                            "links": [],
+                            "forms": [],
+                            "scripts": [],
+                        }
+                    },
+                },
+            ]
+        )
+        tool = AgentBrowserTool(cli_command="agent-browser", executor=executor, cli_exists=True)
+
+        response = tool.execute(
+            ActionRequest(
+                tool_name="browser",
+                scenario="recon:homepage",
+                objective="收集首页特征并建立首轮攻击面",
+                payload={"target": "http://target.local"},
+            )
+        )
+
+        self.assertTrue(response.success)
+        self.assertIsNone(response.flag)
+        self.assertEqual(["homepage-no-entry"], response.attack_surfaces)
+        self.assertEqual("", response.reason)
 
 
 if __name__ == "__main__":
