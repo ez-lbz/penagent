@@ -5,6 +5,7 @@ from dataclasses import asdict
 import json
 import os
 
+from penagent.browser_tool import AgentBrowserTool
 from penagent.models import ChallengeDefinition, ToolResponse
 from penagent.orchestrator import Orchestrator
 from penagent.services import (
@@ -117,6 +118,22 @@ def _build_placeholder_registry() -> ToolRegistry:
     return registry
 
 
+def _build_runtime_registry() -> ToolRegistry:
+    registry = ToolRegistry()
+    registry.register(AgentBrowserTool())
+    registry.register(
+        ScriptedTool(
+            name="dirscan",
+            responses={
+                "attack:homepage-no-entry": [
+                    ToolResponse(success=False, evidence="placeholder: toolchain not integrated", reason="todo")
+                ]
+            },
+        )
+    )
+    return registry
+
+
 def build_demo_orchestrator(mode: str = "success") -> Orchestrator:
     challenge = ChallengeDefinition(
         challenge_id="demo-web",
@@ -160,7 +177,7 @@ def build_api_orchestrator(args: argparse.Namespace) -> Orchestrator:
 
     return Orchestrator(
         challenge_client=client,
-        tool_registry=_build_placeholder_registry(),
+        tool_registry=_build_runtime_registry(),
         evidence_store=InMemoryEvidenceStore(),
         state_manager=StateManager(advisor_interval_steps=1),
         recorder=TraceRecorder(),
@@ -184,7 +201,7 @@ def build_mcp_orchestrator(args: argparse.Namespace) -> Orchestrator:
 
     return Orchestrator(
         challenge_client=client,
-        tool_registry=_build_placeholder_registry(),
+        tool_registry=_build_runtime_registry(),
         evidence_store=InMemoryEvidenceStore(),
         state_manager=StateManager(advisor_interval_steps=1),
         recorder=TraceRecorder(),

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 import re
 import shutil
+import subprocess
 from dataclasses import dataclass
 from typing import Callable
 from urllib.parse import urljoin, urlparse
@@ -232,4 +234,48 @@ class AgentBrowserTool:
         return f"{parsed.scheme}://{parsed.netloc}".lower()
 
     def _run_command(self, command: list[str], timeout_seconds: int) -> dict:
-        raise NotImplementedError("real subprocess execution is added after tests are green")
+        try:
+            completed = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+                check=False,
+            )
+        except FileNotFoundError as error:
+            return {
+                "success": False,
+                "reason": "tool-missing",
+                "stderr": str(error),
+            }
+        except subprocess.TimeoutExpired as error:
+            stderr = error.stderr if isinstance(error.stderr, str) else ""
+            if not stderr:
+                stderr = str(error)
+            return {
+                "success": False,
+                "reason": "timeout",
+                "stderr": stderr,
+            }
+
+        stdout = completed.stdout or ""
+        stderr = completed.stderr or ""
+        if completed.returncode != 0:
+            return {
+                "success": False,
+                "reason": "command-failed",
+                "stderr": stderr,
+                "stdout": stdout,
+            }
+
+        if not stdout.strip():
+            return {"success": True, "data": {}}
+
+        try:
+            parsed = json.loads(stdout)
+        except json.JSONDecodeError:
+            return {"success": True, "data": {"raw": stdout}}
+
+        if isinstance(parsed, dict) and "success" in parsed:
+            return parsed
+        return {"success": True, "data": parsed}
