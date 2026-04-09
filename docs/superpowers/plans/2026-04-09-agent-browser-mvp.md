@@ -51,7 +51,7 @@ if __name__ == "__main__":
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `python -m unittest tests.test_browser_tool.AgentBrowserToolTests.test_returns_tool_missing_when_cli_is_unavailable -v`
+Run: `python -m unittest discover -s tests -p test_browser_tool.py -k test_returns_tool_missing_when_cli_is_unavailable -v`
 Expected: FAIL with `ModuleNotFoundError: No module named 'penagent.browser_tool'`
 
 - [ ] **Step 3: Write minimal implementation**
@@ -85,7 +85,7 @@ class AgentBrowserTool:
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `python -m unittest tests.test_browser_tool.AgentBrowserToolTests.test_returns_tool_missing_when_cli_is_unavailable -v`
+Run: `python -m unittest discover -s tests -p test_browser_tool.py -k test_returns_tool_missing_when_cli_is_unavailable -v`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
@@ -240,7 +240,7 @@ if __name__ == "__main__":
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `python -m unittest tests.test_browser_tool -v`
+Run: `python -m unittest discover -s tests -p test_browser_tool.py -v`
 Expected: FAIL because `AgentBrowserTool.__init__()` does not accept `executor` / `cli_exists`, and browser parsing logic is missing
 
 - [ ] **Step 3: Write minimal implementation**
@@ -424,7 +424,7 @@ class AgentBrowserTool:
 
 - [ ] **Step 4: Run tests to verify they pass**
 
-Run: `python -m unittest tests.test_browser_tool -v`
+Run: `python -m unittest discover -s tests -p test_browser_tool.py -v`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
@@ -470,7 +470,7 @@ if __name__ == "__main__":
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `python -m unittest tests.test_main_entrypoints -v`
+Run: `python -m unittest discover -s tests -p test_main_entrypoints.py -v`
 Expected: FAIL because `_build_runtime_registry` does not exist
 
 - [ ] **Step 3: Write minimal implementation**
@@ -618,7 +618,7 @@ tool_registry=_build_runtime_registry(),
 
 - [ ] **Step 4: Run tests to verify they pass**
 
-Run: `python -m unittest tests.test_main_entrypoints -v`
+Run: `python -m unittest discover -s tests -p test_main_entrypoints.py -v`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
@@ -658,7 +658,14 @@ If the CLI is missing, the run will fail with `tool-missing` evidence instead of
 
 - [ ] **Step 2: Run targeted tests**
 
-Run: `python -m unittest tests.test_browser_tool tests.test_main_entrypoints tests.test_orchestrator tests.test_platform_clients -v`
+Run:
+
+```bash
+python -m unittest discover -s tests -p test_browser_tool.py -v
+python -m unittest discover -s tests -p test_main_entrypoints.py -v
+python -m unittest discover -s tests -p test_orchestrator.py -v
+python -m unittest discover -s tests -p test_platform_clients.py -v
+```
 Expected: all PASS
 
 - [ ] **Step 3: Run full verification**
@@ -684,3 +691,4 @@ Expected:
 git add README.md
 git commit -m "docs: 更新 agent-browser 接入说明"
 ```
+
