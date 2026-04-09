@@ -131,6 +131,16 @@ def _build_runtime_registry() -> ToolRegistry:
             },
         )
     )
+    registry.register(
+        ScriptedTool(
+            name="sqlmap",
+            responses={
+                "attack:parameter-injection": [
+                    ToolResponse(success=False, evidence="placeholder: toolchain not integrated", reason="todo")
+                ]
+            },
+        )
+    )
     return registry
 
 

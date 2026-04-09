@@ -14,6 +14,8 @@ class MainEntrypointTests(unittest.TestCase):
         registry = _build_runtime_registry()
         self.assertIsInstance(registry._tools["browser"], AgentBrowserTool)
         self.assertIn("dirscan", registry._tools)
+        self.assertIn("sqlmap", registry._tools)
+        self.assertIsInstance(registry._tools["sqlmap"], ScriptedTool)
 
 
 if __name__ == "__main__":

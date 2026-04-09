@@ -82,24 +82,33 @@ class AgentBrowserTool:
             pages = [first_page]
             for link in self._select_follow_up_links(target, first_page)[: self.max_pages - 1]:
                 pages.append(self._collect_page(link))
+            combined_text = "\n".join(
+                f"{page.title}\n{page.body_text}\n{page.snapshot}" for page in pages
+            )
+            flag_match = FLAG_PATTERN.search(combined_text)
+            evidence = self._build_evidence(first_page, pages)
+            fingerprint_tags = self._detect_fingerprint_tags(pages)
+            attack_surfaces = self._detect_attack_surfaces(pages)
         except BrowserCommandFailure as failure:
             return ToolResponse(
                 success=False,
                 evidence=failure.evidence,
                 reason=failure.reason,
             )
+        except Exception as error:
+            return ToolResponse(
+                success=False,
+                evidence=self._build_unexpected_failure_evidence(error),
+                reason="command-failed",
+            )
 
-        combined_text = "\n".join(
-            f"{page.title}\n{page.body_text}\n{page.snapshot}" for page in pages
-        )
-        flag_match = FLAG_PATTERN.search(combined_text)
         return ToolResponse(
             success=True,
-            evidence=self._build_evidence(first_page, pages),
+            evidence=evidence,
             flag=flag_match.group(0) if flag_match else None,
             reason="",
-            fingerprint_tags=self._detect_fingerprint_tags(pages),
-            attack_surfaces=self._detect_attack_surfaces(pages),
+            fingerprint_tags=fingerprint_tags,
+            attack_surfaces=attack_surfaces,
         )
 
     def _cli_exists(self) -> bool:
@@ -108,47 +117,87 @@ class AgentBrowserTool:
         return shutil.which(self.cli_command) is not None
 
     def _collect_page(self, url: str) -> PageSnapshot:
-        self._execute_browser_command(
-            [self.cli_command, "open", url, "--json"],
-            failure_reason="navigation-failed",
-        )
-        title_data = self._execute_browser_command(
-            [self.cli_command, "get", "title", "--json"],
-            failure_reason="command-failed",
-        )
-        url_data = self._execute_browser_command(
-            [self.cli_command, "get", "url", "--json"],
-            failure_reason="command-failed",
-        )
-        snapshot_data = self._execute_browser_command(
-            [self.cli_command, "snapshot", "-i", "-c", "-d", "5", "--json"],
-            failure_reason="command-failed",
-        )
-        eval_data = self._execute_browser_command(
-            [self.cli_command, "eval", JS_PAGE_PROBE, "--json"],
-            failure_reason="command-failed",
-        )
+        try:
+            self._execute_browser_command(
+                [self.cli_command, "open", url, "--json"],
+                failure_reason="navigation-failed",
+            )
+            title_data = self._result_data(
+                self._execute_browser_command(
+                    [self.cli_command, "get", "title", "--json"],
+                    failure_reason="command-failed",
+                )
+            )
+            url_data = self._result_data(
+                self._execute_browser_command(
+                    [self.cli_command, "get", "url", "--json"],
+                    failure_reason="command-failed",
+                )
+            )
+            snapshot_data = self._result_data(
+                self._execute_browser_command(
+                    [self.cli_command, "snapshot", "-i", "-c", "-d", "5", "--json"],
+                    failure_reason="command-failed",
+                )
+            )
+            eval_data = self._result_data(
+                self._execute_browser_command(
+                    [self.cli_command, "eval", JS_PAGE_PROBE, "--json"],
+                    failure_reason="command-failed",
+                )
+            )
 
-        title = str(title_data.get("data", {}).get("title", ""))
-        current_url = str(url_data.get("data", {}).get("url", url))
-        snapshot = str(snapshot_data.get("data", {}).get("snapshot", ""))
-        probe_result = eval_data.get("data", {}).get("result", {})
-        return PageSnapshot(
-            title=title,
-            url=current_url,
-            snapshot=snapshot,
-            body_text=str(probe_result.get("body_text", "")),
-            links=list(probe_result.get("links", [])),
-            forms=list(probe_result.get("forms", [])),
-            scripts=[str(item) for item in probe_result.get("scripts", [])],
-        )
+            probe_result = eval_data.get("result", {})
+            if not isinstance(probe_result, dict):
+                raise BrowserCommandFailure(
+                    reason="command-failed",
+                    evidence=(
+                        "browser response parse failed: "
+                        f"eval.result={self._summarize_text(probe_result)}"
+                    ),
+                )
+
+            return PageSnapshot(
+                title=self._coerce_text(title_data.get("title")),
+                url=self._coerce_text(url_data.get("url")) or url,
+                snapshot=self._coerce_text(snapshot_data.get("snapshot")),
+                body_text=self._coerce_text(probe_result.get("body_text")),
+                links=self._normalize_links(probe_result.get("links")),
+                forms=self._normalize_forms(probe_result.get("forms")),
+                scripts=self._normalize_scripts(probe_result.get("scripts")),
+            )
+        except BrowserCommandFailure:
+            raise
+        except Exception as error:
+            raise BrowserCommandFailure(
+                reason="command-failed",
+                evidence=self._build_unexpected_failure_evidence(error),
+            ) from error
 
     def _execute_browser_command(
         self,
         command: list[str],
         failure_reason: str,
     ) -> dict:
-        result = self.executor(command, self.command_timeout_seconds)
+        try:
+            result = self.executor(command, self.command_timeout_seconds)
+        except Exception as error:
+            evidence = self._build_failure_evidence(
+                command,
+                {
+                    "reason": "executor-exception",
+                    "error": f"{type(error).__name__}: {error}",
+                },
+            )
+            raise BrowserCommandFailure(reason=failure_reason, evidence=evidence) from error
+
+        if not isinstance(result, dict):
+            result = {
+                "success": False,
+                "reason": "invalid-response",
+                "error": f"executor returned {type(result).__name__}",
+            }
+
         if result.get("success"):
             return result
 
@@ -161,15 +210,101 @@ class AgentBrowserTool:
             value = result.get(key)
             if value:
                 details.append(str(value))
+        for key in ("stderr", "stdout"):
+            value = self._summarize_text(result.get(key))
+            if value:
+                details.append(f"{key}={value}")
         data = result.get("data")
         if data:
-            details.append(str(data))
+            details.append(f"data={self._summarize_text(data)}")
 
         detail_text = " | ".join(details)
         prefix = f"browser command failed: {' '.join(command[1:3])}"
         if detail_text:
             return f"{prefix} {detail_text}".strip()
         return prefix
+
+    def _build_unexpected_failure_evidence(self, error: Exception) -> str:
+        return f"browser response parse failed: {type(error).__name__}: {error}"
+
+    def _result_data(self, result: dict) -> dict:
+        data = result.get("data")
+        if isinstance(data, dict):
+            return data
+        return {}
+
+    def _coerce_text(self, value: object) -> str:
+        if value is None:
+            return ""
+        return str(value)
+
+    def _normalize_links(self, value: object) -> list[dict[str, str]]:
+        if not isinstance(value, list):
+            return []
+
+        normalized: list[dict[str, str]] = []
+        for item in value:
+            if isinstance(item, dict):
+                normalized.append(
+                    {
+                        "href": self._coerce_text(item.get("href")),
+                        "text": self._coerce_text(item.get("text")),
+                    }
+                )
+            elif isinstance(item, str):
+                normalized.append({"href": item, "text": ""})
+        return normalized
+
+    def _normalize_forms(self, value: object) -> list[dict[str, object]]:
+        if not isinstance(value, list):
+            return []
+
+        normalized: list[dict[str, object]] = []
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+
+            inputs = item.get("inputs")
+            if isinstance(inputs, list):
+                normalized_inputs = [self._coerce_text(entry) for entry in inputs if entry is not None]
+            elif inputs is None:
+                normalized_inputs = []
+            else:
+                normalized_inputs = [self._coerce_text(inputs)]
+
+            normalized.append(
+                {
+                    "method": self._coerce_text(item.get("method")).lower(),
+                    "action": self._coerce_text(item.get("action")),
+                    "inputs": normalized_inputs,
+                }
+            )
+        return normalized
+
+    def _normalize_scripts(self, value: object) -> list[str]:
+        if not isinstance(value, list):
+            return []
+
+        normalized: list[str] = []
+        for item in value:
+            if item is None:
+                continue
+            if isinstance(item, dict):
+                script_value = item.get("src") or item.get("text") or item.get("content")
+                if script_value:
+                    normalized.append(self._coerce_text(script_value))
+                continue
+            normalized.append(self._coerce_text(item))
+        return normalized
+
+    def _summarize_text(self, value: object, limit: int = 160) -> str:
+        text = self._coerce_text(value).strip()
+        if not text:
+            return ""
+        text = re.sub(r"\s+", " ", text)
+        if len(text) <= limit:
+            return text
+        return f"{text[:limit - 3]}..."
 
     def _select_follow_up_links(self, target: str, page: PageSnapshot) -> list[str]:
         selected: list[str] = []

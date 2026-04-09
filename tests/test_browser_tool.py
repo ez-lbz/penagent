@@ -1,4 +1,6 @@
+import subprocess
 import unittest
+from unittest.mock import patch
 
 from penagent.browser_tool import AgentBrowserTool
 from penagent.models import ActionRequest
@@ -135,6 +137,40 @@ class AgentBrowserToolTests(unittest.TestCase):
 
         self.assertFalse(response.success)
         self.assertEqual("command-failed", response.reason)
+
+    def test_failure_evidence_includes_stderr_and_stdout_diagnostics(self):
+        executor = FakeExecutor(
+            responses=[
+                {"success": True, "data": {}},
+                {"success": True, "data": {"title": "Portal"}},
+                {"success": True, "data": {"url": "http://target.local/"}},
+                {
+                    "success": False,
+                    "reason": "command-failed",
+                    "stderr": "snapshot broke",
+                    "stdout": "partial dom",
+                },
+            ]
+        )
+        tool = AgentBrowserTool(
+            cli_command="agent-browser",
+            executor=executor,
+            cli_exists=True,
+        )
+
+        response = tool.execute(
+            ActionRequest(
+                tool_name="browser",
+                scenario="recon:homepage",
+                objective="collect homepage",
+                payload={"target": "http://target.local"},
+            )
+        )
+
+        self.assertFalse(response.success)
+        self.assertEqual("command-failed", response.reason)
+        self.assertIn("snapshot broke", response.evidence)
+        self.assertIn("partial dom", response.evidence)
 
     def test_extracts_flag_and_same_origin_attack_surfaces(self):
         executor = FakeExecutor(
@@ -284,6 +320,190 @@ class AgentBrowserToolTests(unittest.TestCase):
         self.assertIsNone(response.flag)
         self.assertEqual(["homepage-no-entry"], response.attack_surfaces)
         self.assertEqual("", response.reason)
+
+    def test_returns_command_failed_when_eval_result_is_malformed(self):
+        executor = FakeExecutor(
+            responses=[
+                {"success": True, "data": {}},
+                {"success": True, "data": {"title": "Portal"}},
+                {"success": True, "data": {"url": "http://target.local/"}},
+                {"success": True, "data": {"snapshot": "- text \"hello\" [ref=e1]"}},
+                {"success": True, "data": {"result": "not-a-dict"}},
+            ]
+        )
+        tool = AgentBrowserTool(
+            cli_command="agent-browser",
+            executor=executor,
+            cli_exists=True,
+        )
+
+        try:
+            response = tool.execute(
+                ActionRequest(
+                    tool_name="browser",
+                    scenario="recon:homepage",
+                    objective="collect homepage",
+                    payload={"target": "http://target.local"},
+                )
+            )
+        except Exception as error:
+            self.fail(f"execute should not raise on malformed eval result: {type(error).__name__}: {error}")
+
+        self.assertFalse(response.success)
+        self.assertEqual("command-failed", response.reason)
+
+    def test_tolerates_non_list_probe_collections(self):
+        executor = FakeExecutor(
+            responses=[
+                {"success": True, "data": {}},
+                {"success": True, "data": {"title": "Portal"}},
+                {"success": True, "data": {"url": "http://target.local/"}},
+                {"success": True, "data": {"snapshot": "- text \"hello\" [ref=e1]"}},
+                {
+                    "success": True,
+                    "data": {
+                        "result": {
+                            "body_text": "hello world",
+                            "links": None,
+                            "forms": "not-a-list",
+                            "scripts": {"src": "/static/app.js"},
+                        }
+                    },
+                },
+            ]
+        )
+        tool = AgentBrowserTool(
+            cli_command="agent-browser",
+            executor=executor,
+            cli_exists=True,
+        )
+
+        try:
+            response = tool.execute(
+                ActionRequest(
+                    tool_name="browser",
+                    scenario="recon:homepage",
+                    objective="collect homepage",
+                    payload={"target": "http://target.local"},
+                )
+            )
+        except Exception as error:
+            self.fail(f"execute should not raise on dirty probe collections: {type(error).__name__}: {error}")
+
+        self.assertTrue(response.success)
+        self.assertEqual(["homepage-no-entry"], response.attack_surfaces)
+
+    def test_tolerates_dirty_probe_items_and_keeps_valid_link(self):
+        executor = FakeExecutor(
+            responses=[
+                {"success": True, "data": {}},
+                {"success": True, "data": {"title": "Portal"}},
+                {"success": True, "data": {"url": "http://target.local/"}},
+                {"success": True, "data": {"snapshot": "- link \"View\" [ref=e1]"}},
+                {
+                    "success": True,
+                    "data": {
+                        "result": {
+                            "body_text": "hello world",
+                            "links": [
+                                None,
+                                {"href": "http://target.local/view?id=2", "text": "view"},
+                                7,
+                            ],
+                            "forms": [
+                                None,
+                                {"method": "post", "action": "/submit", "inputs": "id"},
+                            ],
+                            "scripts": [
+                                None,
+                                {"src": "/static/app.js?token=abc"},
+                            ],
+                        }
+                    },
+                },
+                {"success": True, "data": {}},
+                {"success": True, "data": {"title": "Record"}},
+                {"success": True, "data": {"url": "http://target.local/view?id=2"}},
+                {"success": True, "data": {"snapshot": "- text \"record\" [ref=e2]"}},
+                {
+                    "success": True,
+                    "data": {
+                        "result": {
+                            "body_text": "record page",
+                            "links": [],
+                            "forms": [],
+                            "scripts": [],
+                        }
+                    },
+                },
+            ]
+        )
+        tool = AgentBrowserTool(
+            cli_command="agent-browser",
+            executor=executor,
+            cli_exists=True,
+        )
+
+        try:
+            response = tool.execute(
+                ActionRequest(
+                    tool_name="browser",
+                    scenario="recon:homepage",
+                    objective="collect homepage",
+                    payload={"target": "http://target.local"},
+                )
+            )
+        except Exception as error:
+            self.fail(f"execute should not raise on dirty probe items: {type(error).__name__}: {error}")
+
+        self.assertTrue(response.success)
+        self.assertIn("parameter-injection", response.attack_surfaces)
+        self.assertIn("frontend-signature", response.attack_surfaces)
+        self.assertIn("view?id=2", response.evidence)
+
+
+class RunCommandTests(unittest.TestCase):
+    def test_run_command_returns_timeout_contract(self):
+        tool = AgentBrowserTool()
+        timeout_error = subprocess.TimeoutExpired(cmd=["agent-browser"], timeout=5, stderr="cli timeout")
+
+        with patch("subprocess.run", side_effect=timeout_error):
+            result = tool._run_command(["agent-browser", "open"], timeout_seconds=5)
+
+        self.assertFalse(result["success"])
+        self.assertEqual("timeout", result["reason"])
+        self.assertIn("cli timeout", result["stderr"])
+
+    def test_run_command_returns_command_failed_contract(self):
+        tool = AgentBrowserTool()
+        completed = subprocess.CompletedProcess(
+            args=["agent-browser", "snapshot"],
+            returncode=2,
+            stdout="partial output",
+            stderr="broken",
+        )
+
+        with patch("subprocess.run", return_value=completed):
+            result = tool._run_command(["agent-browser", "snapshot"], timeout_seconds=5)
+
+        self.assertFalse(result["success"])
+        self.assertEqual("command-failed", result["reason"])
+        self.assertEqual("partial output", result["stdout"])
+        self.assertEqual("broken", result["stderr"])
+
+    def test_run_command_wraps_non_json_stdout_as_raw(self):
+        tool = AgentBrowserTool()
+        completed = subprocess.CompletedProcess(
+            args=["agent-browser", "eval"],
+            returncode=0,
+            stdout="plain text output",
+            stderr="",
+        )
+
+        with patch("subprocess.run", return_value=completed):
+            result = tool._run_command(["agent-browser", "eval"], timeout_seconds=5)
+
+        self.assertEqual({"success": True, "data": {"raw": "plain text output"}}, result)
 
 
 if __name__ == "__main__":
