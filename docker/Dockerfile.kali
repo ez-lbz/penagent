@@ -1,6 +1,6 @@
 ﻿FROM kalilinux/kali-rolling
 
-ARG KALI_MIRROR=http://mirrors.tencentyun.com/kali
+ARG KALI_MIRROR=http://http.kali.org/kali
 
 RUN printf '%s\n' \
     "deb ${KALI_MIRROR} kali-rolling main contrib non-free non-free-firmware" \
