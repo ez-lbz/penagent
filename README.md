@@ -160,3 +160,46 @@ Environment variables are also supported:
 - `PENAGENT_LLM_API_KEY`
 - `PENAGENT_LLM_MODEL`
 - `PENAGENT_LLM_TIMEOUT`
+
+
+
+## Dotenv Setup
+
+PenAgent will load a local `.env` file automatically when you run `python -m penagent`.
+
+Recommended platform keys:
+
+```dotenv
+SERVER_HOST=example.com:8080
+AGENT_TOKEN=<YOUR_AGENT_TOKEN>
+```
+
+If `PENAGENT_API_BASE_URL` or `PENAGENT_MCP_URL` is not set, PenAgent derives them from `SERVER_HOST` automatically:
+
+- `http://example.com:8080/api`
+- `http://example.com:8080/mcp`
+
+Supported platform environment keys:
+
+- `PENAGENT_API_BASE_URL`
+- `PENAGENT_MCP_URL`
+- `PENAGENT_AGENT_TOKEN`
+- `PENAGENT_SERVER_HOST`
+- `SERVER_HOST`
+- `AGENT_TOKEN`
+
+Supported LLM environment keys:
+
+```dotenv
+PENAGENT_LLM_BASE_URL=https://tokenhub.tencentmaas.com/v1
+PENAGENT_LLM_API_KEY=<YOUR_API_KEY>
+PENAGENT_LLM_MODEL=ep-jsc7o0kw
+PENAGENT_LLM_TIMEOUT=20
+```
+
+Aliases are also accepted for LLM settings:
+
+- `LLM_BASE_URL`
+- `LLM_API_KEY`
+- `LLM_MODEL`
+- `LLM_TIMEOUT`

@@ -29,6 +29,58 @@ RUNTIME_TOOL_RULES = {
 }
 
 
+def _load_dotenv_file(path: str = ".env") -> None:
+    if not path or not os.path.exists(path):
+        return
+
+    with open(path, encoding="utf-8-sig") as env_file:
+        for raw_line in env_file:
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+
+            key, separator, value = line.partition("=")
+            if not separator:
+                continue
+
+            normalized_key = key.strip()
+            normalized_value = value.strip()
+            if not normalized_key:
+                continue
+
+            if (
+                len(normalized_value) >= 2
+                and normalized_value[0] == normalized_value[-1]
+                and normalized_value[0] in {"'", '"'}
+            ):
+                normalized_value = normalized_value[1:-1]
+
+            if not os.environ.get(normalized_key):
+                os.environ[normalized_key] = normalized_value
+
+
+def _get_env_value(*names: str, default: str = "") -> str:
+    for name in names:
+        value = os.getenv(name, "").strip()
+        if value:
+            return value
+    return default
+
+
+def _resolve_platform_url(explicit_url: str, server_host: str, suffix: str) -> str:
+    if explicit_url:
+        return explicit_url
+    if not server_host:
+        return ""
+
+    normalized_host = server_host.rstrip("/")
+    if not normalized_host.startswith(("http://", "https://")):
+        normalized_host = f"http://{normalized_host}"
+    return f"{normalized_host}/{suffix.lstrip('/')}"
+
+
 def _build_demo_registry(mode: str = "success") -> ToolRegistry:
     registry = ToolRegistry()
 
@@ -143,10 +195,12 @@ def _build_runtime_registry() -> ToolRegistry:
 
 
 def _build_llm_client(args: argparse.Namespace) -> LlmClient | None:
-    base_url = args.llm_base_url or os.getenv("PENAGENT_LLM_BASE_URL", "")
-    api_key = args.llm_api_key or os.getenv("PENAGENT_LLM_API_KEY", "")
-    model = args.llm_model or os.getenv("PENAGENT_LLM_MODEL", "")
-    timeout_seconds = args.llm_timeout or float(os.getenv("PENAGENT_LLM_TIMEOUT", "20"))
+    base_url = args.llm_base_url or _get_env_value("PENAGENT_LLM_BASE_URL", "LLM_BASE_URL")
+    api_key = args.llm_api_key or _get_env_value("PENAGENT_LLM_API_KEY", "LLM_API_KEY")
+    model = args.llm_model or _get_env_value("PENAGENT_LLM_MODEL", "LLM_MODEL")
+    timeout_seconds = args.llm_timeout or float(
+        _get_env_value("PENAGENT_LLM_TIMEOUT", "LLM_TIMEOUT", default="20")
+    )
     if not base_url or not api_key or not model:
         return None
     return LlmClient(
@@ -200,8 +254,13 @@ def build_demo_orchestrator(mode: str = "success", args: argparse.Namespace | No
 
 
 def build_api_orchestrator(args: argparse.Namespace) -> Orchestrator:
-    base_url = args.api_base_url or os.getenv("PENAGENT_API_BASE_URL", "")
-    agent_token = args.agent_token or os.getenv("PENAGENT_AGENT_TOKEN", "")
+    server_host = _get_env_value("PENAGENT_SERVER_HOST", "SERVER_HOST")
+    base_url = _resolve_platform_url(
+        args.api_base_url or _get_env_value("PENAGENT_API_BASE_URL"),
+        server_host,
+        "api",
+    )
+    agent_token = args.agent_token or _get_env_value("PENAGENT_AGENT_TOKEN", "AGENT_TOKEN")
 
     if not base_url or not agent_token:
         raise SystemExit("api backend requires --api-base-url and --agent-token (or corresponding env vars)")
@@ -227,8 +286,13 @@ def build_api_orchestrator(args: argparse.Namespace) -> Orchestrator:
 
 
 def build_mcp_orchestrator(args: argparse.Namespace) -> Orchestrator:
-    mcp_url = args.mcp_url or os.getenv("PENAGENT_MCP_URL", "")
-    agent_token = args.agent_token or os.getenv("PENAGENT_AGENT_TOKEN", "")
+    server_host = _get_env_value("PENAGENT_SERVER_HOST", "SERVER_HOST")
+    mcp_url = _resolve_platform_url(
+        args.mcp_url or _get_env_value("PENAGENT_MCP_URL"),
+        server_host,
+        "mcp",
+    )
+    agent_token = args.agent_token or _get_env_value("PENAGENT_AGENT_TOKEN", "AGENT_TOKEN")
 
     if not mcp_url or not agent_token:
         raise SystemExit("mcp backend requires --mcp-url and --agent-token (or corresponding env vars)")
@@ -323,6 +387,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
+    _load_dotenv_file()
     args = parse_args()
 
     if args.backend == "demo":

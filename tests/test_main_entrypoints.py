@@ -1,9 +1,18 @@
 ﻿import os
+from pathlib import Path
+import tempfile
 import unittest
 from argparse import Namespace
 from unittest.mock import patch
 
-from penagent.__main__ import _build_demo_registry, _build_llm_client, _build_runtime_registry
+from penagent.__main__ import (
+    _build_demo_registry,
+    _build_llm_client,
+    _build_runtime_registry,
+    _load_dotenv_file,
+    build_api_orchestrator,
+    build_mcp_orchestrator,
+)
 from penagent.agents import MainAgent
 from penagent.browser_tool import AgentBrowserTool
 from penagent.llm import LlmClient
@@ -83,6 +92,82 @@ class MainEntrypointTests(unittest.TestCase):
         self.assertIsInstance(client, LlmClient)
         self.assertEqual("sk-env", client.config.api_key)
         self.assertEqual(8.0, client.config.timeout_seconds)
+
+    def test_load_dotenv_file_imports_llm_settings(self):
+        args = Namespace(
+            llm_base_url="",
+            llm_api_key="",
+            llm_model="",
+            llm_timeout=0.0,
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            env_path = Path(temp_dir) / ".env"
+            env_path.write_text(
+                "\n".join(
+                    [
+                        "PENAGENT_LLM_BASE_URL=https://tokenhub.tencentmaas.com/v1",
+                        "PENAGENT_LLM_API_KEY=sk-dotenv",
+                        "PENAGENT_LLM_MODEL=ep-jsc7o0kw",
+                        "PENAGENT_LLM_TIMEOUT=7.5",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {}, clear=True):
+                _load_dotenv_file(str(env_path))
+                client = _build_llm_client(args)
+
+        self.assertIsInstance(client, LlmClient)
+        self.assertEqual("https://tokenhub.tencentmaas.com/v1", client.config.base_url)
+        self.assertEqual("sk-dotenv", client.config.api_key)
+        self.assertEqual("ep-jsc7o0kw", client.config.model)
+        self.assertEqual(7.5, client.config.timeout_seconds)
+
+    def test_build_api_orchestrator_uses_server_host_and_agent_token_from_env(self):
+        args = Namespace(
+            api_base_url="",
+            agent_token="",
+            challenge_code="",
+            llm_base_url="",
+            llm_api_key="",
+            llm_model="",
+            llm_timeout=0.0,
+        )
+        with patch.dict(
+            os.environ,
+            {
+                "SERVER_HOST": "platform.local:8080",
+                "AGENT_TOKEN": "agent-from-env",
+            },
+            clear=True,
+        ):
+            orchestrator = build_api_orchestrator(args)
+
+        self.assertEqual("http://platform.local:8080/api", orchestrator.challenge_client.config.base_url)
+        self.assertEqual("agent-from-env", orchestrator.challenge_client.config.agent_token)
+
+    def test_build_mcp_orchestrator_uses_server_host_and_agent_token_from_env(self):
+        args = Namespace(
+            mcp_url="",
+            agent_token="",
+            challenge_code="",
+            llm_base_url="",
+            llm_api_key="",
+            llm_model="",
+            llm_timeout=0.0,
+        )
+        with patch.dict(
+            os.environ,
+            {
+                "SERVER_HOST": "platform.local:8080",
+                "AGENT_TOKEN": "agent-from-env",
+            },
+            clear=True,
+        ):
+            orchestrator = build_mcp_orchestrator(args)
+
+        self.assertEqual("http://platform.local:8080/mcp", orchestrator.challenge_client.tool_caller.mcp_url)
+        self.assertEqual("agent-from-env", orchestrator.challenge_client.tool_caller.agent_token)
 
 
 if __name__ == "__main__":
