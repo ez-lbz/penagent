@@ -44,6 +44,8 @@ class DockerComposeRunnerTests(unittest.TestCase):
                 "docker/docker-compose.yml",
                 "exec",
                 "-T",
+                "-w",
+                "/workspace",
                 "kali-toolbox",
                 "ffuf",
                 "-V",

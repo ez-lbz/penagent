@@ -22,6 +22,8 @@ class DockerComposeRunner:
             "docker/docker-compose.yml",
             "exec",
             "-T",
+            "-w",
+            "/workspace",
             "kali-toolbox",
             *command,
         ]
