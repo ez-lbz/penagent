@@ -201,13 +201,14 @@ class McpSdkToolCaller:
     def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         try:
             running_loop = asyncio.get_running_loop()
-            if running_loop.is_running():
-                raise PlatformClientError(
-                    "McpSdkToolCaller cannot run inside an existing event loop; "
-                    "inject a custom async caller for framework runtime"
-                )
         except RuntimeError:
-            pass
+            running_loop = None
+
+        if running_loop is not None and running_loop.is_running():
+            raise PlatformClientError(
+                "McpSdkToolCaller cannot run inside an existing event loop; "
+                "inject a custom async caller for framework runtime"
+            )
 
         return asyncio.run(self._call_tool_async(tool_name, arguments))
 
@@ -471,3 +472,4 @@ def _to_challenge_definition(challenge_item: dict[str, Any], entrypoints: list[s
         instance_status=str(challenge_item.get("instance_status", "")),
         entrypoints=entrypoints,
     )
+

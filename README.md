@@ -17,7 +17,7 @@ Implemented:
 
 Not implemented yet:
 
-- Real dirscan/sqlmap/Kali exploitation toolchain integration.
+- Standalone dirscan/Kali exploitation toolchain integration.
 - Multi-zone unlock/score orchestration logic.
 - Asset graph / credential graph / session graph.
 
@@ -116,9 +116,10 @@ with evidence containing `agent-browser CLI not found`.
 
 ## Important Current Limitation
 
-Real browser execution is already wired in for `api` and `mcp`.
-Other reconnaissance/exploitation modules (for example `dirscan`, `sqlmap`, and Kali exploitation toolchain)
-are still placeholder scripted adapters and not fully integrated yet.
+Real browser execution is already wired in for `api` and `mcp`, and the M1 runtime now routes
+homepage, parameter-injection, and frontend-signature attack paths through `agent-browser`.
+Standalone reconnaissance/exploitation modules such as `dirscan` and the wider Kali toolchain
+are still not fully integrated yet.
 
 ## Package Layout
 
@@ -136,3 +137,4 @@ are still placeholder scripted adapters and not fully integrated yet.
 
 This code is only for authorized competition/lab environments.
 No real exploitation payloads are included.
+

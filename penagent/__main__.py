@@ -18,7 +18,13 @@ from penagent.services import (
 )
 from penagent.state import StateManager
 from penagent.telemetry import TraceRecorder
-from penagent.tools import ScriptedTool, ToolRegistry
+from penagent.tools import DEFAULT_TOOL_INDEX, ScriptedTool, ToolRegistry
+
+
+RUNTIME_TOOL_RULES = {
+    **DEFAULT_TOOL_INDEX,
+    "attack:parameter-injection": "browser",
+}
 
 
 def _build_demo_registry(mode: str = "success") -> ToolRegistry:
@@ -119,23 +125,13 @@ def _build_placeholder_registry() -> ToolRegistry:
 
 
 def _build_runtime_registry() -> ToolRegistry:
-    registry = ToolRegistry()
+    registry = ToolRegistry(rules=RUNTIME_TOOL_RULES)
     registry.register(AgentBrowserTool())
     registry.register(
         ScriptedTool(
             name="dirscan",
             responses={
                 "attack:homepage-no-entry": [
-                    ToolResponse(success=False, evidence="placeholder: toolchain not integrated", reason="todo")
-                ]
-            },
-        )
-    )
-    registry.register(
-        ScriptedTool(
-            name="sqlmap",
-            responses={
-                "attack:parameter-injection": [
                     ToolResponse(success=False, evidence="placeholder: toolchain not integrated", reason="todo")
                 ]
             },

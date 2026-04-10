@@ -1,6 +1,13 @@
-﻿import unittest
+﻿import asyncio
+import unittest
 
-from penagent.services import ApiClientConfig, HttpApiChallengeClient, McpChallengeClient
+from penagent.services import (
+    ApiClientConfig,
+    HttpApiChallengeClient,
+    McpChallengeClient,
+    McpSdkToolCaller,
+    PlatformClientError,
+)
 
 
 class FakeHttpTransport:
@@ -33,6 +40,11 @@ class FakeMcpCaller:
         if not self.responses:
             raise AssertionError("unexpected mcp tool call")
         return self.responses.pop(0)
+
+
+class StubMcpSdkToolCaller(McpSdkToolCaller):
+    async def _call_tool_async(self, tool_name, arguments):
+        return {"tool_name": tool_name, "arguments": arguments}
 
 
 class PlatformClientTests(unittest.TestCase):
@@ -195,6 +207,19 @@ class PlatformClientTests(unittest.TestCase):
             ],
             caller.calls,
         )
+
+    def test_mcp_sdk_caller_rejects_running_event_loop_with_clear_error(self):
+        caller = StubMcpSdkToolCaller(
+            mcp_url="http://platform.local/mcp",
+            agent_token="token-123",
+        )
+
+        async def invoke():
+            with self.assertRaises(PlatformClientError) as ctx:
+                caller.call_tool("list_challenges", {})
+            self.assertIn("cannot run inside an existing event loop", str(ctx.exception))
+
+        asyncio.run(invoke())
 
 
 if __name__ == "__main__":

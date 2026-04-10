@@ -13,7 +13,7 @@ class MainAgent:
         if challenge is None:
             raise ValueError("challenge must be loaded before recon")
 
-        target = challenge.entry_url or challenge.target
+        target = self._resolve_target(challenge.entry_url, challenge.target)
         return ActionRequest(
             tool_name="browser",
             scenario="recon:homepage",
@@ -34,6 +34,7 @@ class MainAgent:
     def choose_action(self, state: RunState, tool_registry) -> ActionRequest | None:
         if state.challenge is None:
             return None
+        target = self._resolve_target(state.challenge.entry_url, state.challenge.target)
         for scenario in state.current_plan.candidate_paths:
             if scenario in state.current_plan.blocked_paths:
                 continue
@@ -44,12 +45,15 @@ class MainAgent:
                 tool_name=tool_name,
                 scenario=scenario,
                 objective=state.current_plan.objective,
-                payload={"target": state.challenge.target},
+                payload={"target": target},
             )
         return None
 
     def has_available_actions(self, state: RunState, tool_registry) -> bool:
         return self.choose_action(state, tool_registry) is not None
+
+    def _resolve_target(self, entry_url: str, target: str) -> str:
+        return entry_url or target
 
 
 class AdvisorAgent:
