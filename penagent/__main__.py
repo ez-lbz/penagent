@@ -5,7 +5,9 @@ from dataclasses import asdict
 import json
 import os
 
+from penagent.agents import AdvisorAgent, MainAgent
 from penagent.browser_tool import AgentBrowserTool
+from penagent.llm import LlmClient, LlmConfig
 from penagent.models import ChallengeDefinition, ToolResponse
 from penagent.orchestrator import Orchestrator
 from penagent.services import (
@@ -140,7 +142,29 @@ def _build_runtime_registry() -> ToolRegistry:
     return registry
 
 
-def build_demo_orchestrator(mode: str = "success") -> Orchestrator:
+def _build_llm_client(args: argparse.Namespace) -> LlmClient | None:
+    base_url = args.llm_base_url or os.getenv("PENAGENT_LLM_BASE_URL", "")
+    api_key = args.llm_api_key or os.getenv("PENAGENT_LLM_API_KEY", "")
+    model = args.llm_model or os.getenv("PENAGENT_LLM_MODEL", "")
+    timeout_seconds = args.llm_timeout or float(os.getenv("PENAGENT_LLM_TIMEOUT", "20"))
+    if not base_url or not api_key or not model:
+        return None
+    return LlmClient(
+        LlmConfig(
+            base_url=base_url,
+            api_key=api_key,
+            model=model,
+            timeout_seconds=timeout_seconds,
+        )
+    )
+
+
+def _build_agents(args: argparse.Namespace) -> tuple[MainAgent, AdvisorAgent]:
+    llm_client = _build_llm_client(args)
+    return MainAgent(llm_client=llm_client), AdvisorAgent(llm_client=llm_client)
+
+
+def build_demo_orchestrator(mode: str = "success", args: argparse.Namespace | None = None) -> Orchestrator:
     challenge = ChallengeDefinition(
         challenge_id="demo-web",
         title="Demo Web Challenge",
@@ -157,11 +181,20 @@ def build_demo_orchestrator(mode: str = "success") -> Orchestrator:
         hints=hints,
         accepted_flags={"flag{demo}"},
     )
+    effective_args = args or argparse.Namespace(
+        llm_base_url="",
+        llm_api_key="",
+        llm_model="",
+        llm_timeout=0.0,
+    )
+    main_agent, advisor_agent = _build_agents(effective_args)
     return Orchestrator(
         challenge_client=client,
         tool_registry=_build_demo_registry(mode),
         evidence_store=InMemoryEvidenceStore(),
         state_manager=StateManager(advisor_interval_steps=1),
+        main_agent=main_agent,
+        advisor_agent=advisor_agent,
         recorder=TraceRecorder(),
     )
 
@@ -180,12 +213,15 @@ def build_api_orchestrator(args: argparse.Namespace) -> Orchestrator:
             preferred_code=args.challenge_code or None,
         )
     )
+    main_agent, advisor_agent = _build_agents(args)
 
     return Orchestrator(
         challenge_client=client,
         tool_registry=_build_runtime_registry(),
         evidence_store=InMemoryEvidenceStore(),
         state_manager=StateManager(advisor_interval_steps=1),
+        main_agent=main_agent,
+        advisor_agent=advisor_agent,
         recorder=TraceRecorder(),
     )
 
@@ -204,12 +240,15 @@ def build_mcp_orchestrator(args: argparse.Namespace) -> Orchestrator:
             preferred_code=args.challenge_code or None,
         )
     )
+    main_agent, advisor_agent = _build_agents(args)
 
     return Orchestrator(
         challenge_client=client,
         tool_registry=_build_runtime_registry(),
         evidence_store=InMemoryEvidenceStore(),
         state_manager=StateManager(advisor_interval_steps=1),
+        main_agent=main_agent,
+        advisor_agent=advisor_agent,
         recorder=TraceRecorder(),
     )
 
@@ -259,6 +298,27 @@ def parse_args() -> argparse.Namespace:
         default="",
         help="optional preferred challenge code",
     )
+    parser.add_argument(
+        "--llm-base-url",
+        default="",
+        help="OpenAI-compatible LLM base url",
+    )
+    parser.add_argument(
+        "--llm-api-key",
+        default="",
+        help="OpenAI-compatible LLM api key",
+    )
+    parser.add_argument(
+        "--llm-model",
+        default="",
+        help="OpenAI-compatible LLM model id",
+    )
+    parser.add_argument(
+        "--llm-timeout",
+        type=float,
+        default=0.0,
+        help="LLM timeout in seconds",
+    )
     return parser.parse_args()
 
 
@@ -266,7 +326,7 @@ def main() -> None:
     args = parse_args()
 
     if args.backend == "demo":
-        orchestrator = build_demo_orchestrator(mode=args.demo)
+        orchestrator = build_demo_orchestrator(mode=args.demo, args=args)
     elif args.backend == "api":
         orchestrator = build_api_orchestrator(args)
     else:

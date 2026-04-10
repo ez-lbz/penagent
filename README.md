@@ -138,3 +138,25 @@ are still not fully integrated yet.
 This code is only for authorized competition/lab environments.
 No real exploitation payloads are included.
 
+
+## LLM Decision Engine Setup
+
+PenAgent now supports an OpenAI-compatible decision engine for both `MainAgent` and `AdvisorAgent`.
+
+Example with the provided MiniMax-compatible endpoint:
+
+```bash
+python -m penagent \
+  --backend demo \
+  --demo success \
+  --llm-base-url https://tokenhub.tencentmaas.com/v1 \
+  --llm-api-key <YOUR_API_KEY> \
+  --llm-model ep-jsc7o0kw
+```
+
+Environment variables are also supported:
+
+- `PENAGENT_LLM_BASE_URL`
+- `PENAGENT_LLM_API_KEY`
+- `PENAGENT_LLM_MODEL`
+- `PENAGENT_LLM_TIMEOUT`
