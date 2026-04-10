@@ -7,6 +7,7 @@ import os
 
 from penagent.agents import AdvisorAgent, MainAgent
 from penagent.browser_tool import AgentBrowserTool
+from penagent.docker_tools import FfufDirscanTool, SqlmapTool
 from penagent.llm import LlmClient, LlmConfig
 from penagent.models import ChallengeDefinition, ToolResponse
 from penagent.orchestrator import Orchestrator
@@ -23,10 +24,7 @@ from penagent.telemetry import TraceRecorder
 from penagent.tools import DEFAULT_TOOL_INDEX, ScriptedTool, ToolRegistry
 
 
-RUNTIME_TOOL_RULES = {
-    **DEFAULT_TOOL_INDEX,
-    "attack:parameter-injection": "browser",
-}
+RUNTIME_TOOL_RULES = dict(DEFAULT_TOOL_INDEX)
 
 
 def _load_dotenv_file(path: str = ".env") -> None:
@@ -181,16 +179,8 @@ def _build_placeholder_registry() -> ToolRegistry:
 def _build_runtime_registry() -> ToolRegistry:
     registry = ToolRegistry(rules=RUNTIME_TOOL_RULES)
     registry.register(AgentBrowserTool())
-    registry.register(
-        ScriptedTool(
-            name="dirscan",
-            responses={
-                "attack:homepage-no-entry": [
-                    ToolResponse(success=False, evidence="placeholder: toolchain not integrated", reason="todo")
-                ]
-            },
-        )
-    )
+    registry.register(FfufDirscanTool())
+    registry.register(SqlmapTool())
     return registry
 
 
