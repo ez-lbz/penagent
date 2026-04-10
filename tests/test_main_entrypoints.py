@@ -146,6 +146,22 @@ class MainEntrypointTests(unittest.TestCase):
         self.assertEqual("http://platform.local:8080/api", orchestrator.challenge_client.config.base_url)
         self.assertEqual("agent-from-env", orchestrator.challenge_client.config.agent_token)
 
+    def test_build_api_orchestrator_appends_api_suffix_for_raw_host(self):
+        args = Namespace(
+            api_base_url="http://platform.local:8080",
+            agent_token="agent-cli",
+            challenge_code="",
+            llm_base_url="",
+            llm_api_key="",
+            llm_model="",
+            llm_timeout=0.0,
+        )
+
+        orchestrator = build_api_orchestrator(args)
+
+        self.assertEqual("http://platform.local:8080/api", orchestrator.challenge_client.config.base_url)
+        self.assertEqual("agent-cli", orchestrator.challenge_client.config.agent_token)
+
     def test_build_mcp_orchestrator_uses_server_host_and_agent_token_from_env(self):
         args = Namespace(
             mcp_url="",
@@ -168,6 +184,22 @@ class MainEntrypointTests(unittest.TestCase):
 
         self.assertEqual("http://platform.local:8080/mcp", orchestrator.challenge_client.tool_caller.mcp_url)
         self.assertEqual("agent-from-env", orchestrator.challenge_client.tool_caller.agent_token)
+
+    def test_build_mcp_orchestrator_appends_mcp_suffix_for_raw_host(self):
+        args = Namespace(
+            mcp_url="http://platform.local:8080",
+            agent_token="agent-cli",
+            challenge_code="",
+            llm_base_url="",
+            llm_api_key="",
+            llm_model="",
+            llm_timeout=0.0,
+        )
+
+        orchestrator = build_mcp_orchestrator(args)
+
+        self.assertEqual("http://platform.local:8080/mcp", orchestrator.challenge_client.tool_caller.mcp_url)
+        self.assertEqual("agent-cli", orchestrator.challenge_client.tool_caller.agent_token)
 
 
 if __name__ == "__main__":

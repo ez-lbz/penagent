@@ -70,16 +70,17 @@ def _get_env_value(*names: str, default: str = "") -> str:
 
 
 def _resolve_platform_url(explicit_url: str, server_host: str, suffix: str) -> str:
-    if explicit_url:
-        return explicit_url
-    if not server_host:
+    candidate = explicit_url or server_host
+    if not candidate:
         return ""
 
-    normalized_host = server_host.rstrip("/")
-    if not normalized_host.startswith(("http://", "https://")):
-        normalized_host = f"http://{normalized_host}"
-    return f"{normalized_host}/{suffix.lstrip('/')}"
-
+    normalized = candidate.rstrip("/")
+    if not normalized.startswith(("http://", "https://")):
+        normalized = f"http://{normalized}"
+    suffix_path = "/" + suffix.strip("/")
+    if normalized.endswith(suffix_path):
+        return normalized
+    return f"{normalized}{suffix_path}"
 
 def _build_demo_registry(mode: str = "success") -> ToolRegistry:
     registry = ToolRegistry()
