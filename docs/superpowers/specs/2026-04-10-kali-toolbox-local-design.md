@@ -1,81 +1,26 @@
-﻿# PenAgent Kali 工具容器本机验证副本设计
+﻿# PenAgent Kali 工具容器可配置镜像源设计
 
 ## 背景
 
-当前项目已经新增了 Kali 工具容器的设计方向：
+当前项目需要补齐执行环境层，使后续 `ffuf`、`sqlmap`、Python 脚本与 Linux 命令能在统一的 Kali Docker 环境中执行。
 
-- 正式文件放在 `docker/` 目录下
-- 远程 Ubuntu 机器使用腾讯镜像源
-- 容器内预装 `ffuf`、`sqlmap`、`python3`、`curl` 等基础工具
+先前方案尝试把“远程正式文件”和“本机验证副本”拆成两套 Docker 文件，但真实验证已经证明：
 
-但在当前 Windows 本机 Docker 环境中，构建正式文件时出现了新的环境性问题：`mirrors.tencentyun.com` 无法解析。因此，正式文件无法直接在本机完成验证，而远程 Ubuntu 机器又仍需要保留腾讯镜像源版本。
+- Windows 本机对腾讯 Kali 镜像源解析失败
+- 远程 Ubuntu 上腾讯 Kali 镜像源虽然可访问，但当前仓库快照依赖不闭合
+- `apt-get -y full-upgrade` 是跨环境都成立的通用修复
 
-本次设计只解决一个问题：增加一套“本机测试副本”Docker 文件，让本机能先完成构建验证；副本验证通过后，再把已经证明有效的构建修复同步到正式文件中。
+因此，继续维护“正式文件 + 本机副本”两套 Dockerfile 的收益不高，且容易长期漂移。
 
 ## 目标
 
-- 为 Kali 工具容器新增本机测试副本：
-  - `docker/Dockerfile.kali.local`
-  - `docker/docker-compose.local.yml`
-- 正式文件继续保留：
+- 只保留一套正式 Docker 文件：
   - `docker/Dockerfile.kali`
   - `docker/docker-compose.yml`
-- 本机副本使用 Kali 官方可解析镜像源完成构建验证。
-- 正式文件继续保留腾讯镜像源，供远程 Ubuntu 机器使用。
-- 除镜像源与 compose 指向差异外，本机副本与正式文件尽量保持一致。
-- 本机验证通过后，将有效修复同步到正式文件，而不是让两套 Docker 逻辑长期漂移。
-
-## 非目标
-
-- 本次不改变“正式文件必须使用腾讯镜像源”的约束。
-- 本次不把本机副本作为远程部署方案。
-- 本次不实现 agent 到 Docker 容器的自动调用链。
-- 本次不修改 `架构文档.md`。
-- 本次不引入与工具容器无关的新依赖或 CI 配置。
-
-## 设计选择
-
-本次采用“双文件最小差异”方案，而不是把所有逻辑塞进单个 Dockerfile 里做自动 fallback。
-
-原因：
-
-- 正式文件的职责明确：远程 Ubuntu 上使用腾讯镜像源。
-- 本机副本的职责明确：在当前 Windows 主机上完成构建与工具可用性验证。
-- 两套文件只在镜像源与 compose 入口上分叉，便于后续同步有效修复。
-
-不采用“单文件自动 fallback 镜像源”的原因：
-
-- 会增加 Dockerfile 复杂度，降低可读性。
-- 构建行为不透明，难以判断远程环境最终到底用的是哪个源。
-- 与“正式文件固定使用腾讯镜像源”的要求冲突。
-
-## 文件结构
-
-### 正式文件
-
-- `docker/Dockerfile.kali`
-- `docker/docker-compose.yml`
-
-用途：远程 Ubuntu 机器的正式构建与运行。
-
-### 本机测试副本
-
-- `docker/Dockerfile.kali.local`
-- `docker/docker-compose.local.yml`
-
-用途：当前 Windows 本机 Docker 验证。
-
-## 正式文件职责
-
-### `docker/Dockerfile.kali`
-
-- 基于 `kalilinux/kali-rolling`
-- 保持腾讯镜像源：
-  - `ARG KALI_MIRROR=http://mirrors.tencentyun.com/kali`
-- 保留已经验证有必要的滚动发行版同步步骤：
-  - `apt-get update`
-  - `apt-get -y full-upgrade`
-- 再安装工具：
+- 将 Kali 镜像源改为可配置参数：`ARG KALI_MIRROR`
+- 默认镜像源使用官方 Kali 源：`http://http.kali.org/kali`
+- 保留 `apt-get update` 后的 `apt-get -y full-upgrade`
+- 在同一 Dockerfile 内安装：
   - `ffuf`
   - `sqlmap`
   - `python3`
@@ -83,116 +28,150 @@
   - `curl`
   - `ca-certificates`
   - `git`
+- 允许远程 Ubuntu 机器在需要时通过 `build args` 显式切换回腾讯镜像源，而不是把腾讯源写死在 Dockerfile 中。
+
+## 非目标
+
+- 本次不再维护 `docker/Dockerfile.kali.local` 或 `docker/docker-compose.local.yml`
+- 本次不实现 agent 到 Docker 容器的自动调用链
+- 本次不修改 `架构文档.md`
+- 本次不引入 CI / 发布流程
+
+## 设计选择
+
+本次采用“单个正式 Dockerfile + 可配置镜像源参数”的方案。
+
+原因：
+
+- 本机和远程机都可以使用同一套 Docker 文件
+- 默认官方源更适合作为通用可构建路径
+- 远程机仍然保留切换腾讯源的能力
+- 避免双份 Dockerfile / compose 长期漂移
+
+不采用“双文件正式/副本”方案的原因：
+
+- 需要长期维护两套几乎相同的文件
+- 容易在镜像源之外的构建逻辑上产生漂移
+- 你已经确认可以接受统一为单方案
+
+## 文件结构
+
+本次只保留：
+
+- `docker/Dockerfile.kali`
+- `docker/docker-compose.yml`
+
+## Dockerfile 设计
+
+### 基础镜像
+
+- 基于 `kalilinux/kali-rolling`
+
+### 镜像源参数
+
+- 使用：`ARG KALI_MIRROR=http://http.kali.org/kali`
+
+默认情况下使用官方 Kali 源。
+
+如果远程 Ubuntu 机器后续仍想尝试腾讯源，可在构建时显式传入：
+
+```bash
+docker compose build --build-arg KALI_MIRROR=http://mirrors.tencentyun.com/kali
+```
+
+### 安装流程
+
+依次执行：
+
+1. 用 `KALI_MIRROR` 写入 `/etc/apt/sources.list`
+2. `apt-get update`
+3. `apt-get -y full-upgrade`
+4. `DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ...`
+5. 清理 `/var/lib/apt/lists/*`
+
+### 安装工具
+
+- `ffuf`
+- `sqlmap`
+- `python3`
+- `python3-pip`
+- `curl`
+- `ca-certificates`
+- `git`
+
+### 运行配置
+
 - `WORKDIR /workspace`
 - `CMD ["tail", "-f", "/dev/null"]`
 
-### `docker/docker-compose.yml`
+## Compose 设计
+
+### 服务定义
 
 - 服务名：`kali-toolbox`
-- `container_name: penagent-kali-toolbox`
+- 容器名：`penagent-kali-toolbox`
+
+### 构建配置
+
 - `build.context: ..`
 - `build.dockerfile: docker/Dockerfile.kali`
-- 挂载项目根目录到 `/workspace`
+
+### 挂载与工作目录
+
+- 将项目根目录挂载到 `/workspace`
+- `working_dir: /workspace`
+
+### 交互配置
+
 - `stdin_open: true`
 - `tty: true`
 - `command: ["tail", "-f", "/dev/null"]`
 
-## 本机测试副本职责
+## 本机验证方式
 
-### `docker/Dockerfile.kali.local`
-
-- 与正式 Dockerfile 的结构保持一致
-- 唯一核心差异：镜像源改为本机可访问的官方源
-- 建议：
-  - `ARG KALI_MIRROR=http://http.kali.org/kali`
-
-除此之外，其余步骤保持与正式文件一致：
-
-- `kalilinux/kali-rolling`
-- `apt-get update`
-- `apt-get -y full-upgrade`
-- 安装 `ffuf/sqlmap/python3/python3-pip/curl/ca-certificates/git`
-- `WORKDIR /workspace`
-- `CMD ["tail", "-f", "/dev/null"]`
-
-### `docker/docker-compose.local.yml`
-
-- 服务名仍然使用 `kali-toolbox`
-- 构建上下文仍然使用项目根目录 `..`
-- 唯一核心差异：
-  - `build.dockerfile: docker/Dockerfile.kali.local`
-
-其余配置与正式 compose 保持一致。
-
-## 同步原则
-
-本机副本验证通过后，应把“已经证明有效的通用修复”同步回正式文件。
-
-本次明确需要同步的有效修复是：
-
-- 在 `apt-get update` 之后执行 `apt-get -y full-upgrade`
-
-这个修复与镜像源无关，属于 `kali-rolling` 的通用稳定性修复，因此应保留在正式文件中。
-
-而以下差异不应同步回正式文件：
-
-- 官方源替代腾讯源
-- 本机专用 compose 文件名
-
-## 测试策略
-
-### 文件级测试
-
-新增或更新测试，验证：
-
-- 正式文件存在并继续指向腾讯镜像源
-- 本机副本存在并指向官方 Kali 源
-- 两个 compose 文件分别指向各自的 Dockerfile
-- 两个 Dockerfile 都包含：
-  - `apt-get update`
-  - `apt-get -y full-upgrade`
-  - 关键工具安装列表
-  - `WORKDIR /workspace`
-  - `CMD ["tail", "-f", "/dev/null"]`
-
-### 本机构建验证
+默认官方源构建：
 
 ```bash
-docker compose -f docker/docker-compose.local.yml build --no-cache
-docker compose -f docker/docker-compose.local.yml up -d
-docker compose -f docker/docker-compose.local.yml exec kali-toolbox ffuf -V
-docker compose -f docker/docker-compose.local.yml exec kali-toolbox sqlmap --version
-docker compose -f docker/docker-compose.local.yml exec kali-toolbox python3 --version
-docker compose -f docker/docker-compose.local.yml exec kali-toolbox curl --version
+docker compose -f docker/docker-compose.yml build --no-cache
+docker compose -f docker/docker-compose.yml up -d
+docker compose -f docker/docker-compose.yml exec kali-toolbox ffuf -V
+docker compose -f docker/docker-compose.yml exec kali-toolbox sqlmap --version
+docker compose -f docker/docker-compose.yml exec kali-toolbox python3 --version
+docker compose -f docker/docker-compose.yml exec kali-toolbox curl --version
 ```
 
-### 远程正式验证
+## 远程 Ubuntu 验证方式
 
-本机副本验证通过后，在远程 Ubuntu 上继续使用：
+默认先用官方源验证：
 
 ```bash
 docker compose -f docker/docker-compose.yml build --no-cache
 docker compose -f docker/docker-compose.yml up -d
 ```
 
+若后续仍需尝试腾讯源，再显式传入：
+
+```bash
+docker compose -f docker/docker-compose.yml build --build-arg KALI_MIRROR=http://mirrors.tencentyun.com/kali --no-cache
+```
+
 ## 验收标准
 
 满足以下条件才算本次工作完成：
 
-- `docker/Dockerfile.kali.local` 与 `docker/docker-compose.local.yml` 已落地
-- 正式文件继续保留腾讯镜像源
-- 本机副本改为官方 Kali 源
-- 两套文件除镜像源与 compose 目标差异外，其余逻辑保持一致
-- 文件级测试通过
-- 本机副本可以在当前 Windows 主机完成 Docker 构建与工具版本验证
-- 远程正式文件仍可由用户继续在 Ubuntu 上验证
+- `docker/Dockerfile.kali` 只保留一套正式实现
+- `docker/docker-compose.yml` 只指向这一套 Dockerfile
+- Dockerfile 默认镜像源为官方 Kali 源
+- Dockerfile 支持通过 `KALI_MIRROR` 覆盖镜像源
+- Dockerfile 保留 `apt-get -y full-upgrade`
+- 容器内可执行 `ffuf`、`sqlmap`、`python3`、`curl`
+- `架构文档.md` 未被修改
 
 ## 风险与权衡
 
-- 如果当前 Windows 本机对官方 Kali 源也存在网络限制，本机副本仍可能失败，但这时问题会从“腾讯源不可解析”转移为更通用的 Docker 网络问题。
-- 两套 Docker 文件如果长期维护，容易产生漂移，因此必须坚持“最小差异”原则。
-- 本次不接 agent 调容器链路，因此价值仍然主要体现在“执行环境验证打底”。
+- 远程 Ubuntu 上若继续强行使用腾讯源，仍可能因为镜像同步不一致导致依赖求解失败；这是镜像仓库状态问题，不是 Dockerfile 语法问题。
+- 单文件方案降低了维护成本，但也意味着“本机/远程差异”需要通过 `build args` 管理，而不是靠不同文件名区分。
 
 ## 结论
 
-本设计通过新增本机测试副本，把“本机无法访问腾讯镜像源”和“远程正式环境必须使用腾讯镜像源”这两个约束解耦。它允许先在本机验证构建修复是否有效，再把通用修复安全回灌到正式 Docker 文件中，而不破坏远程 Ubuntu 的正式构建路径。
+本设计将 Kali 工具容器收敛为一套正式文件，并把镜像源变成可配置参数。默认使用官方 Kali 源确保本机和大多数环境可构建，同时保留远程 Ubuntu 在必要时显式切换腾讯源的能力。这样可以消除双文件漂移风险，并把已经验证有效的 `full-upgrade` 修复保留在正式实现中。
