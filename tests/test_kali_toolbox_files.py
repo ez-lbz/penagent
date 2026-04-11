@@ -41,6 +41,8 @@ class KaliToolboxFileTests(unittest.TestCase):
             "iproute2",
             "iputils-ping",
             "ca-certificates",
+            "seclists",
+            "wordlists",
             "setcap -r /usr/lib/nmap/nmap || true",
             "WORKDIR /workspace",
             'CMD ["tail", "-f", "/dev/null"]',

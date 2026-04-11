@@ -35,7 +35,9 @@ RUN set -eux; \
                 dnsutils \
                 iproute2 \
                 iputils-ping \
-                ca-certificates; then \
+                ca-certificates \
+                seclists \
+                wordlists; then \
             selected_mirror="${mirror}"; \
             install_complete="1"; \
             break; \
@@ -52,3 +54,4 @@ RUN set -eux; \
 WORKDIR /workspace
 
 CMD ["tail", "-f", "/dev/null"]
+
