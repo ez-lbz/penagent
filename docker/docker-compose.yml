@@ -3,7 +3,7 @@
     container_name: penagent-kali-toolbox
     build:
       context: ..
-      dockerfile: docker/Dockerfile.kali
+      dockerfile: docker/Dockerfile
     working_dir: /workspace
     volumes:
       - ../:/workspace
