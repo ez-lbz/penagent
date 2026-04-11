@@ -13,7 +13,7 @@ class KaliToolboxFileTests(unittest.TestCase):
             "ARG KALI_MIRROR_CN_PRIMARY=http://mirrors.tencentyun.com/kali",
             "ARG KALI_MIRROR_CN_SECONDARY=http://mirrors.aliyun.com/kali",
             "ARG KALI_MIRROR_FALLBACK=http://http.kali.org/kali",
-            "install_complete=\"\"",
+            'install_complete=""',
             "apt-get -o APT::Update::Error-Mode=any update",
             "DEBIAN_FRONTEND=noninteractive apt-get -y full-upgrade",
             "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends",
@@ -41,8 +41,10 @@ class KaliToolboxFileTests(unittest.TestCase):
             "iproute2",
             "iputils-ping",
             "ca-certificates",
-            "seclists",
             "wordlists",
+            "git clone --depth 1 https://github.com/maurosoria/dirsearch.git /opt/dirsearch",
+            "python3 -m pip install --no-cache-dir --break-system-packages -i https://mirrors.aliyun.com/pypi/simple --trusted-host mirrors.aliyun.com -r /opt/dirsearch/requirements.txt",
+            "python3 -m pip install --no-cache-dir --break-system-packages -r /opt/dirsearch/requirements.txt",
             "setcap -r /usr/lib/nmap/nmap || true",
             "WORKDIR /workspace",
             'CMD ["tail", "-f", "/dev/null"]',
@@ -54,6 +56,7 @@ class KaliToolboxFileTests(unittest.TestCase):
         self.assertIn('mirrors.tencentyun.com/kali', content)
         self.assertIn('mirrors.aliyun.com/kali', content)
         self.assertIn('http.kali.org/kali', content)
+        self.assertIn('mirrors.aliyun.com/pypi/simple', content)
         self.assertIn('for mirror in', content)
         self.assertIn('selected_mirror="${mirror}"', content)
         self.assertIn('if [ "${install_complete}" != "1" ]; then', content)

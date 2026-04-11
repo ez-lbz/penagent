@@ -36,7 +36,10 @@ RUN set -eux; \
                 iproute2 \
                 iputils-ping \
                 ca-certificates \
-                wordlists; then \
+                wordlists \
+            && git clone --depth 1 https://github.com/maurosoria/dirsearch.git /opt/dirsearch \
+            && (python3 -m pip install --no-cache-dir --break-system-packages -i https://mirrors.aliyun.com/pypi/simple --trusted-host mirrors.aliyun.com -r /opt/dirsearch/requirements.txt \
+                || python3 -m pip install --no-cache-dir --break-system-packages -r /opt/dirsearch/requirements.txt); then \
             selected_mirror="${mirror}"; \
             install_complete="1"; \
             break; \
@@ -53,4 +56,3 @@ RUN set -eux; \
 WORKDIR /workspace
 
 CMD ["tail", "-f", "/dev/null"]
-
