@@ -15,7 +15,7 @@ from penagent.__main__ import (
 )
 from penagent.agents import MainAgent
 from penagent.browser_tool import AgentBrowserTool
-from penagent.docker_tools import FfufDirscanTool, SqlmapTool
+from penagent.docker_tools import DirsearchTool, SqlmapTool
 from penagent.llm import LlmClient
 from penagent.models import ChallengeDefinition, CurrentPlan, RunState
 from penagent.tools import ScriptedTool
@@ -29,7 +29,7 @@ class MainEntrypointTests(unittest.TestCase):
     def test_runtime_registry_uses_real_docker_tools(self):
         registry = _build_runtime_registry()
         self.assertIsInstance(registry._tools["browser"], AgentBrowserTool)
-        self.assertIsInstance(registry._tools["dirscan"], FfufDirscanTool)
+        self.assertIsInstance(registry._tools["dirscan"], DirsearchTool)
         self.assertIsInstance(registry._tools["sqlmap"], SqlmapTool)
         self.assertEqual("sqlmap", registry.recommend_tool("attack:parameter-injection"))
 
@@ -205,4 +205,3 @@ class MainEntrypointTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

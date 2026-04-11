@@ -7,7 +7,7 @@ import os
 
 from penagent.agents import AdvisorAgent, MainAgent
 from penagent.browser_tool import AgentBrowserTool
-from penagent.docker_tools import FfufDirscanTool, SqlmapTool
+from penagent.docker_tools import DirsearchTool, SqlmapTool
 from penagent.llm import LlmClient, LlmConfig
 from penagent.models import ChallengeDefinition, ToolResponse
 from penagent.orchestrator import Orchestrator
@@ -180,7 +180,7 @@ def _build_placeholder_registry() -> ToolRegistry:
 def _build_runtime_registry() -> ToolRegistry:
     registry = ToolRegistry(rules=RUNTIME_TOOL_RULES)
     registry.register(AgentBrowserTool())
-    registry.register(FfufDirscanTool())
+    registry.register(DirsearchTool())
     registry.register(SqlmapTool())
     return registry
 

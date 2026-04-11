@@ -63,8 +63,8 @@ class DockerComposeRunner:
         }
 
 
-class FfufDirscanTool:
-    def __init__(self, runner: DockerComposeRunner | Callable[[list[str], int], dict] | None = None, timeout_seconds: int = 60) -> None:
+class DirsearchTool:
+    def __init__(self, runner: DockerComposeRunner | Callable[[list[str], int], dict] | None = None, timeout_seconds: int = 90) -> None:
         self.name = "dirscan"
         if runner is None:
             self._run = DockerComposeRunner().execute
@@ -78,17 +78,13 @@ class FfufDirscanTool:
         target = request.payload.get("target", "").strip()
         result = self._run(
             [
-                "ffuf",
+                "python3",
+                "/opt/dirsearch/dirsearch.py",
                 "-u",
-                f"{target.rstrip('/')}/FUZZ",
-                "-w",
-                "/usr/share/wordlists/dirb/common.txt",
-                "-of",
+                target,
+                "--format",
                 "json",
-                "-o",
-                "/tmp/ffuf.json",
-                "-mc",
-                "all",
+                "--quiet-mode",
             ],
             self.timeout_seconds,
         )
@@ -99,14 +95,7 @@ class FfufDirscanTool:
                 reason=result.get("reason", "command-failed"),
             )
 
-        stdout = result.get("stdout", "").strip()
-        try:
-            payload = json.loads(stdout) if stdout else {"results": []}
-        except json.JSONDecodeError:
-            payload = {"results": []}
-
-        results = payload.get("results", []) if isinstance(payload, dict) else []
-        urls = [str(item.get("url", "")) for item in results if isinstance(item, dict) and item.get("url")]
+        urls = _extract_urls_from_json(result.get("stdout", ""))
         if urls:
             return ToolResponse(False, evidence=", ".join(urls), reason="paths-found")
         return ToolResponse(False, evidence="dirscan found no useful paths", reason="empty-result")
@@ -154,3 +143,44 @@ class SqlmapTool:
         if stdout.strip():
             return ToolResponse(True, evidence=stdout.strip()[:200])
         return ToolResponse(False, evidence="sqlmap found no useful result", reason="empty-result")
+
+
+def _extract_urls_from_json(stdout: str) -> list[str]:
+    payload = _try_parse_json(stdout)
+    if isinstance(payload, list):
+        entries = payload
+    elif isinstance(payload, dict):
+        entries = payload.get("results", [])
+    else:
+        entries = []
+    return [
+        str(item.get("url", ""))
+        for item in entries
+        if isinstance(item, dict) and item.get("url")
+    ]
+
+
+def _try_parse_json(stdout: str) -> object:
+    text = stdout.strip()
+    if not text:
+        return []
+    for candidate in (text, _extract_json_slice(text)):
+        if not candidate:
+            continue
+        try:
+            return json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+    return []
+
+
+def _extract_json_slice(text: str) -> str:
+    starts = [index for index in (text.find("["), text.find("{")) if index >= 0]
+    if not starts:
+        return ""
+    start = min(starts)
+    closing = "]" if text[start] == "[" else "}"
+    end = text.rfind(closing)
+    if end < start:
+        return ""
+    return text[start : end + 1]
