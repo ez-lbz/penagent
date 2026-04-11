@@ -13,11 +13,11 @@ Implemented:
 - Structured evidence records.
 - Execution trace export (`jsonl`).
 - Platform client alignment for both HTTP API and MCP.
-- Real browser integration for `api`/`mcp` via `agent-browser`.
+- Session-aware HTTP execution, Kali shell execution, and Python PoC execution for `api`/`mcp`.
 
 Not implemented yet:
 
-- Standalone dirscan/Kali exploitation toolchain integration.
+- Full autonomous browser-heavy JavaScript workflow coverage.
 - Multi-zone unlock/score orchestration logic.
 - Asset graph / credential graph / session graph.
 
@@ -93,8 +93,8 @@ Environment variables are also supported:
 
 ## Agent Browser Setup
 
-`api` and `mcp` backends now use `agent-browser` as the real webpage interaction tool.
-`demo` backend still uses scripted browser behavior for deterministic local demos.
+`api` and `mcp` backends now prioritize session-aware HTTP, Kali shell, and Python PoC execution.
+`agent-browser` is retained as an optional fallback for browser-specific scenarios.
 
 Install CLI locally before running `api`/`mcp`:
 
@@ -103,7 +103,7 @@ npm install -g agent-browser
 agent-browser install
 ```
 
-Current browser execution relies on these CLI commands:
+Fallback browser execution relies on these CLI commands:
 
 - `open <url> --json`
 - `snapshot -i -c -d 5 --json`
@@ -111,15 +111,18 @@ Current browser execution relies on these CLI commands:
 - `get url --json`
 - `eval <js> --json`
 
-If the CLI is missing, execution does not silently fall back. It returns reason `tool-missing`
+If the CLI is missing, browser-specific actions return reason `tool-missing`
 with evidence containing `agent-browser CLI not found`.
 
 ## Important Current Limitation
 
-Real browser execution is already wired in for `api` and `mcp`, and the M1 runtime now routes
-homepage, parameter-injection, and frontend-signature attack paths through `agent-browser`.
-Standalone reconnaissance/exploitation modules such as `dirscan` and the wider Kali toolchain
-are still not fully integrated yet.
+The runtime now routes most reconnaissance and exploitation through:
+
+- session-aware `http_request`
+- `kali_shell` for generic Kali tooling
+- `python_poc` for multi-step custom exploitation
+
+`agent-browser` remains a fallback instead of the primary execution path.
 
 ## Package Layout
 

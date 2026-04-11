@@ -6,14 +6,23 @@ from penagent.models import ActionRequest, ToolResponse
 
 
 DEFAULT_TOOL_INDEX = {
-    "recon:homepage": "browser",
+    "recon:homepage": "http_request",
     "attack:homepage-no-entry": "dirscan",
     "attack:parameter-injection": "sqlmap",
-    "attack:frontend-signature": "browser",
-    "attack:multi-step-logic": "python",
-    "attack:xss-injection": "browser",
-    "attack:xxe-injection": "browser",
-    "attack:prototype-pollution": "browser",
+    "attack:frontend-signature": "http_request",
+    "attack:multi-step-logic": "python_poc",
+    "attack:xss-injection": "http_request",
+    "attack:xxe-injection": "http_request",
+    "attack:prototype-pollution": "http_request",
+    "attack:inspect-discovered-path": "http_request",
+    "attack:inspect-structured-resource": "http_request",
+    "attack:probe-discovered-endpoint": "http_request",
+    "attack:probe-auth-surface": "http_request",
+    "attack:enumerate-api-surface": "http_request",
+    "attack:inspect-admin-surface": "http_request",
+    "attack:fuzz-content-surface": "kali_shell",
+    "attack:run-shell-recon": "kali_shell",
+    "attack:execute-python-poc": "python_poc",
 }
 
 

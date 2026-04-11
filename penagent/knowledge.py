@@ -7,7 +7,7 @@ from penagent.rag.rag_client import HybridRagClient, RetrievalResult
 
 
 class HeuristicKnowledgeBase:
-    """Lightweight knowledge hints for the M1 single-challenge loop."""
+    """Knowledge fallback used after direct evidence-driven planning."""
 
     def suggest_paths(
         self,
@@ -22,7 +22,8 @@ class HeuristicKnowledgeBase:
         if "签名" in hint or "加密" in hint:
             suggestions.append("frontend-signature")
 
-        suggestions.extend(snapshot.attack_surfaces)
+        for surface in snapshot.attack_surfaces:
+            suggestions.extend(_map_surface_to_paths(surface))
         if not suggestions:
             suggestions.append("homepage-no-entry")
         return self._dedupe(suggestions)
@@ -121,3 +122,21 @@ def _infer_paths_from_text(text: str) -> list[str]:
     if "signature" in text or "frontend" in text:
         paths.append("frontend-signature")
     return paths
+
+
+def _map_surface_to_paths(surface: str) -> list[str]:
+    normalized = (surface or "").strip().lower()
+    mapping = {
+        "parameter-injection": ["parameter-injection"],
+        "frontend-signature": ["frontend-signature"],
+        "homepage-no-entry": ["homepage-no-entry"],
+        "api-schema": ["enumerate-api-surface"],
+        "api-endpoints": ["enumerate-api-surface", "run-shell-recon"],
+        "auth-surface": ["probe-auth-surface", "enumerate-api-surface"],
+        "authenticated-http": ["probe-auth-surface"],
+        "graphql": ["enumerate-api-surface"],
+        "admin": ["inspect-admin-surface"],
+        "debug": ["inspect-admin-surface"],
+        "upload": ["execute-python-poc", "fuzz-content-surface"],
+    }
+    return list(mapping.get(normalized, []))

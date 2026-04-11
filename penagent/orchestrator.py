@@ -111,6 +111,15 @@ class Orchestrator:
             self._record(state, "no-available-action", outcome="fail")
             return
 
+        self._record(
+            state,
+            "step-selected",
+            tool=action.tool_name,
+            scenario=action.scenario,
+            outcome="next",
+            metadata={"target": action.payload.get("target", "")},
+        )
+
         response = self.tool_registry.execute(action)
         self.evidence_store.save(
             phase=Phase.EXECUTE_STEP.value,
@@ -125,7 +134,20 @@ class Orchestrator:
             tool=action.tool_name,
             scenario=action.scenario,
             outcome="success" if response.success else "fail",
+            metadata={
+                "reason": response.reason,
+                "evidence": response.evidence[:160],
+            },
         )
+        if response.flag:
+            self._record(
+                state,
+                "flag-found",
+                tool=action.tool_name,
+                scenario=action.scenario,
+                outcome="success",
+                metadata={"flag": response.flag},
+            )
 
     def _evaluate(self, state: RunState) -> None:
         response = state.last_response
@@ -175,6 +197,17 @@ class Orchestrator:
         if accepted:
             self.state_manager.record_flag_accepted(state, flag)
             self._record(state, "flag-accepted", tool="challenge_client", outcome="success")
+            self._record(
+                state,
+                "flag-submit-result",
+                tool="challenge_client",
+                outcome="success",
+                metadata={
+                    "flag": flag,
+                    "flag_count": str(flag_count),
+                    "flag_got_count": str(flag_got_count),
+                },
+            )
             challenge_completed = flag_got_count >= max(flag_count, 1)
             if challenge_completed:
                 self.state_manager.mark_success(state, flag)

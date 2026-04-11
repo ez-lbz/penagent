@@ -172,6 +172,8 @@ def infer_node_kind(path: str) -> NodeKind:
 
 def classify_failure(reason: str, evidence: str) -> str:
     lowered = f"{reason} {evidence}".lower()
+    if "paths-found" in lowered:
+        return "asset_discovered"
     if "tool" in lowered and ("missing" in lowered or "not found" in lowered):
         return "tool_failure"
     if "timeout" in lowered or "network" in lowered or "connection" in lowered:

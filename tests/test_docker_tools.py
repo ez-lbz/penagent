@@ -1,9 +1,9 @@
-﻿import subprocess
+import subprocess
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from penagent.docker_tools import DockerComposeRunner, DirsearchTool, SqlmapTool
+from penagent.docker_tools import DockerComposeRunner, DirsearchTool, KaliShellTool, PythonPocTool, SqlmapTool
 from penagent.models import ActionRequest
 
 
@@ -25,6 +25,7 @@ class FakeRunner:
 class DockerComposeRunnerTests(unittest.TestCase):
     def test_execute_uses_docker_compose_exec_t_kali_toolbox(self):
         fake_executor = FakeRunner([
+            {"returncode": 0, "stdout": "compose up", "stderr": ""},
             {"returncode": 0, "stdout": "ok", "stderr": ""}
         ])
         runner = DockerComposeRunner(executor=fake_executor)
@@ -32,6 +33,18 @@ class DockerComposeRunnerTests(unittest.TestCase):
         result = runner.execute(["python3", "/opt/dirsearch/dirsearch.py", "--help"], timeout_seconds=12)
 
         self.assertTrue(result["success"])
+        self.assertEqual(
+            [
+                "docker",
+                "compose",
+                "-f",
+                "docker/docker-compose.yml",
+                "up",
+                "-d",
+                "--build",
+            ],
+            fake_executor.calls[0]["command"],
+        )
         self.assertEqual(
             [
                 "docker",
@@ -47,9 +60,9 @@ class DockerComposeRunnerTests(unittest.TestCase):
                 "/opt/dirsearch/dirsearch.py",
                 "--help",
             ],
-            fake_executor.calls[0]["command"],
+            fake_executor.calls[1]["command"],
         )
-        self.assertEqual(12, fake_executor.calls[0]["timeout_seconds"])
+        self.assertEqual(12, fake_executor.calls[1]["timeout_seconds"])
 
     def test_execute_returns_timeout_contract(self):
         timeout = subprocess.TimeoutExpired(cmd=["docker"], timeout=20, stderr="timed out")
@@ -59,6 +72,27 @@ class DockerComposeRunnerTests(unittest.TestCase):
 
         self.assertFalse(result["success"])
         self.assertEqual("timeout", result["reason"])
+
+    def test_execute_restarts_compose_once_when_oci_error_detected(self):
+        fake_executor = FakeRunner([
+            {"returncode": 0, "stdout": "compose up", "stderr": ""},
+            {
+                "returncode": 1,
+                "stdout": "",
+                "stderr": "OCI runtime exec failed: current working directory is outside of container mount namespace root",
+            },
+            {"returncode": 0, "stdout": "compose up again", "stderr": ""},
+            {"returncode": 0, "stdout": "ok", "stderr": ""},
+        ])
+        runner = DockerComposeRunner(executor=fake_executor)
+
+        result = runner.execute(["sqlmap", "-u", "http://target.local?id=1"], timeout_seconds=15)
+
+        self.assertTrue(result["success"])
+        self.assertEqual("up", fake_executor.calls[0]["command"][4])
+        self.assertEqual("exec", fake_executor.calls[1]["command"][4])
+        self.assertEqual("up", fake_executor.calls[2]["command"][4])
+        self.assertEqual("exec", fake_executor.calls[3]["command"][4])
 
 
 class DirsearchToolTests(unittest.TestCase):
@@ -173,6 +207,97 @@ class SqlmapToolTests(unittest.TestCase):
 
         self.assertFalse(response.success)
         self.assertEqual("command-failed", response.reason)
+
+
+class KaliShellToolTests(unittest.TestCase):
+    def test_shell_tool_returns_flag_and_findings(self):
+        tool = KaliShellTool(
+            runner=FakeRunner([
+                {"success": True, "stdout": "http://target.local/admin\nflag{shell-demo}", "stderr": ""}
+            ])
+        )
+
+        response = tool.execute(ActionRequest(
+            tool_name="kali_shell",
+            scenario="attack:fuzz-content-surface",
+            objective="shell",
+            payload={"command": "curl http://target.local/admin"},
+        ))
+
+        self.assertTrue(response.success)
+        self.assertEqual("flag{shell-demo}", response.flag)
+        self.assertEqual([], response.findings)
+
+    def test_shell_cleaning_ignores_html_tag_noise_and_off_origin_urls(self):
+        tool = KaliShellTool(
+            runner=FakeRunner([
+                {
+                    "success": True,
+                    "stdout": '<html><body><div>ok</div><a href="/admin">Admin</a> https://target.local/api https://evil.local/phish</body></html>',
+                    "stderr": "",
+                }
+            ])
+        )
+
+        response = tool.execute(ActionRequest(
+            tool_name="kali_shell",
+            scenario="attack:fuzz-content-surface",
+            objective="shell",
+            payload={"command": "curl https://target.local"},
+        ))
+
+        self.assertTrue(response.success)
+        self.assertEqual([], response.findings)
+        self.assertIn("https://evil.local/phish", response.evidence)
+
+
+class PythonPocToolTests(unittest.TestCase):
+    def test_python_poc_executes_code_file_inside_workspace(self):
+        runner = FakeRunner([
+            {"success": True, "stdout": "ok flag{py-demo}", "stderr": ""}
+        ])
+        tool = PythonPocTool(runner=runner)
+
+        response = tool.execute(ActionRequest(
+            tool_name="python_poc",
+            scenario="attack:execute-python-poc",
+            objective="custom poc",
+            payload={"code": "print('ok')"},
+        ))
+
+        self.assertTrue(response.success)
+        self.assertEqual("flag{py-demo}", response.flag)
+        self.assertEqual("python3", runner.calls[0]["command"][0])
+
+
+class ShellReconTemplateTests(unittest.TestCase):
+    def test_default_shell_recon_command_uses_wordlist_fallback(self):
+        from penagent.agents import _prepare_payload_for_scenario
+
+        payload = _prepare_payload_for_scenario("attack:run-shell-recon", "http://target.local", {})
+
+        command = payload["command"]
+        self.assertEqual("staged-shell-recon", command)
+
+    def test_shell_recon_executes_multiple_stages(self):
+        runner = FakeRunner([
+            {"success": True, "stdout": "Apache", "stderr": ""},
+            {"success": True, "stdout": "HTTP/1.1 200 OK", "stderr": ""},
+            {"success": True, "stdout": "http://target.local/admin", "stderr": ""},
+        ])
+        tool = KaliShellTool(runner=runner)
+
+        response = tool.execute(ActionRequest(
+            tool_name="kali_shell",
+            scenario="attack:run-shell-recon",
+            objective="recon",
+            payload={"target": "http://target.local"},
+        ))
+
+        self.assertTrue(response.success)
+        self.assertEqual(3, len(runner.calls))
+        self.assertIn("stage=fingerprint", response.evidence)
+        self.assertIn("stage=headers", response.evidence)
 
 
 if __name__ == "__main__":

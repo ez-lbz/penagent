@@ -100,7 +100,7 @@ class MultiChallengeOrchestratorTests(unittest.TestCase):
         registry = ToolRegistry()
         registry.register(
             ScriptedTool(
-                name="browser",
+                name="http_request",
                 responses={
                     "recon:homepage": [
                         ToolResponse(success=True, evidence="a", attack_surfaces=["parameter-injection"]),

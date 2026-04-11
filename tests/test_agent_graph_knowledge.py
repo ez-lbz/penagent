@@ -39,11 +39,22 @@ class AgentGraphKnowledgeTests(unittest.TestCase):
             plan = agent.build_attack_plan(state)
             self.assertTrue(plan.task_graph)
             self.assertIn("attack:parameter-injection", plan.knowledge_refs)
-            self.assertTrue(plan.knowledge_refs["attack:parameter-injection"])
+            self.assertEqual([], plan.knowledge_refs["attack:parameter-injection"])
 
             state.current_plan = plan
             registry = ToolRegistry(rules={"attack:parameter-injection": "browser"})
             registry.register(ScriptedTool(name="browser", responses={}))
+            state.attempt_history.append(
+                type("Attempt", (), {
+                    "round": 1,
+                    "step": 1,
+                    "action": "attack:parameter-injection",
+                    "tool": "browser",
+                    "outcome": "fail",
+                    "evidence": "bad payload",
+                    "reason": "hypothesis_failure",
+                })()
+            )
             action = agent.choose_action(state, registry)
             self.assertIsNotNone(action)
             self.assertIn("knowledge_snippet", action.payload)

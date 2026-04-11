@@ -522,7 +522,7 @@ class RunCommandTests(unittest.TestCase):
         self.assertEqual({"success": True, "data": {"raw": "plain text output"}}, result)
 
     def test_execute_rejects_invalid_json_stdout_from_json_command(self):
-        tool = AgentBrowserTool(cli_exists=True)
+        tool = AgentBrowserTool(cli_exists=True, browser_args="")
         responses = [
             subprocess.CompletedProcess(
                 args=["agent-browser", "open", "http://target.local", "--json"],
@@ -545,6 +545,28 @@ class RunCommandTests(unittest.TestCase):
         self.assertFalse(response.success)
         self.assertEqual("navigation-failed", response.reason)
         self.assertIn("not json", response.evidence)
+
+    def test_appends_default_browser_args_to_open_command(self):
+        executor = FakeExecutor(
+            responses=[
+                {"success": False, "reason": "navigation-failed", "data": {}},
+            ]
+        )
+        tool = AgentBrowserTool(cli_command="agent-browser", executor=executor, cli_exists=True)
+
+        tool.execute(
+            ActionRequest(
+                tool_name="browser",
+                scenario="recon:homepage",
+                objective="collect homepage",
+                payload={"target": "http://target.local"},
+            )
+        )
+
+        command, _ = executor.calls[0]
+        self.assertEqual("--args", command[-2])
+        self.assertIn("--no-sandbox", command[-1])
+        self.assertNotIn("--disable-dev-shm-usage", command[-1])
 
 
 if __name__ == "__main__":
