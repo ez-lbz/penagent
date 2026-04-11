@@ -9,6 +9,7 @@ from penagent.agents import AdvisorAgent, MainAgent
 from penagent.browser_tool import AgentBrowserTool
 from penagent.docker_tools import DirsearchTool, SqlmapTool
 from penagent.llm import LlmClient, LlmConfig
+from penagent.knowledge import RetrievalKnowledgeBase
 from penagent.models import ChallengeDefinition, ToolResponse
 from penagent.orchestrator import Orchestrator
 from penagent.services import (
@@ -206,7 +207,11 @@ def _build_llm_client(args: argparse.Namespace) -> LlmClient | None:
 
 def _build_agents(args: argparse.Namespace) -> tuple[MainAgent, AdvisorAgent]:
     llm_client = _build_llm_client(args)
-    return MainAgent(llm_client=llm_client), AdvisorAgent(llm_client=llm_client)
+    knowledge_base = RetrievalKnowledgeBase.auto()
+    return MainAgent(knowledge_base=knowledge_base, llm_client=llm_client), AdvisorAgent(
+        llm_client=llm_client,
+        knowledge_base=knowledge_base,
+    )
 
 
 def build_demo_orchestrator(mode: str = "success", args: argparse.Namespace | None = None) -> Orchestrator:

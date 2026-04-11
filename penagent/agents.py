@@ -3,8 +3,9 @@
 import json
 from typing import Any
 
-from penagent.knowledge import HeuristicKnowledgeBase
+from penagent.knowledge import HeuristicKnowledgeBase, RetrievalKnowledgeBase
 from penagent.models import ActionRequest, AdvisorDecision, CurrentPlan, RunState
+from penagent.task_graph import GraphPlanner, TaskGraph, classify_failure
 
 
 def _decode_json_object(raw_text: str) -> dict[str, Any]:
@@ -30,9 +31,10 @@ def _system_prompt(role: str) -> str:
 
 
 class MainAgent:
-    def __init__(self, knowledge_base: HeuristicKnowledgeBase | None = None, llm_client=None) -> None:
-        self.knowledge_base = knowledge_base or HeuristicKnowledgeBase()
+    def __init__(self, knowledge_base: RetrievalKnowledgeBase | HeuristicKnowledgeBase | None = None, llm_client=None) -> None:
+        self.knowledge_base = knowledge_base or RetrievalKnowledgeBase.auto()
         self.llm_client = llm_client
+        self.graph_planner = GraphPlanner()
 
     def build_recon_request(self, state: RunState) -> ActionRequest:
         challenge = state.challenge
@@ -87,9 +89,10 @@ class MainAgent:
                 ]
                 if not candidate_paths:
                     raise ValueError("empty candidate_paths")
-                return CurrentPlan(
-                    objective=str(payload.get("objective") or "获取可验证证据并尝试提交 flag"),
+                return self._build_plan_from_paths(
+                    state=state,
                     candidate_paths=candidate_paths,
+                    objective=str(payload.get("objective") or "获取可验证证据并尝试提交 flag"),
                 )
             except Exception:
                 pass
@@ -117,14 +120,33 @@ class MainAgent:
                         ),
                     )
                 )
-                return self._coerce_action_choice(payload, state, tool_registry)
+                action = self._coerce_action_choice(payload, state, tool_registry)
+                graph = TaskGraph.from_dict(state.current_plan.task_graph)
+                for node in graph.executable_nodes():
+                    if node.scenario != action.scenario:
+                        continue
+                    graph.mark_status(node.node_id, "in_progress")
+                    state.current_plan.task_graph = graph.to_dict()
+                    state.current_plan.active_node_id = node.node_id
+                    break
+                return action
             except Exception:
                 pass
 
         return self._heuristic_choose_action(state, tool_registry)
 
     def has_available_actions(self, state: RunState, tool_registry) -> bool:
-        return self.choose_action(state, tool_registry) is not None
+        graph = TaskGraph.from_dict(state.current_plan.task_graph)
+        if graph.nodes:
+            for node in graph.executable_nodes():
+                if node.tool_name or tool_registry.recommend_tool(node.scenario):
+                    return True
+        for scenario in state.current_plan.candidate_paths:
+            if scenario in state.current_plan.blocked_paths:
+                continue
+            if tool_registry.recommend_tool(scenario):
+                return True
+        return False
 
     def _heuristic_recon_request(self, state: RunState) -> ActionRequest:
         challenge = state.challenge
@@ -144,15 +166,67 @@ class MainAgent:
             snapshot=state.recon_snapshot,
             hint_content=state.hint_status.content,
         )
-        return CurrentPlan(
+        candidate_paths = [f"attack:{item}" for item in suggestions]
+        return self._build_plan_from_paths(
+            state=state,
+            candidate_paths=candidate_paths,
             objective="获取可验证证据并尝试提交 flag",
-            candidate_paths=[f"attack:{item}" for item in suggestions],
+        )
+
+    def _build_plan_from_paths(self, state: RunState, candidate_paths: list[str], objective: str) -> CurrentPlan:
+        graph = self.graph_planner.build_initial_graph(
+            objective=objective,
+            candidate_paths=candidate_paths,
+            zone_id=state.zone_id,
+            stage_id=state.stage_id,
+        )
+        knowledge_refs: dict[str, list[dict[str, object]]] = {}
+        for path in candidate_paths:
+            if hasattr(self.knowledge_base, "suggest_payload_references"):
+                knowledge_refs[path] = self.knowledge_base.suggest_payload_references(
+                    attack_path=path,
+                    snapshot=state.recon_snapshot,
+                    hint_content=state.hint_status.content,
+                    top_k=3,
+                )
+            else:
+                knowledge_refs[path] = []
+        for node in graph.nodes.values():
+            refs = knowledge_refs.get(node.scenario, [])
+            node.knowledge_refs = [str(item.get("source") or "") for item in refs if isinstance(item, dict)]
+        return CurrentPlan(
+            objective=objective,
+            candidate_paths=candidate_paths,
+            task_graph=graph.to_dict(),
+            knowledge_refs=knowledge_refs,
         )
 
     def _heuristic_choose_action(self, state: RunState, tool_registry) -> ActionRequest | None:
         if state.challenge is None:
             return None
         target = self._resolve_target(state.challenge.entry_url, state.challenge.target)
+        graph = TaskGraph.from_dict(state.current_plan.task_graph)
+        if graph.nodes:
+            for node in graph.executable_nodes():
+                tool_name = node.tool_name or tool_registry.recommend_tool(node.scenario)
+                if tool_name is None:
+                    graph.mark_status(node.node_id, "blocked", reason="tool-not-available", category="tool_failure")
+                    continue
+                graph.mark_status(node.node_id, "in_progress")
+                state.current_plan.task_graph = graph.to_dict()
+                state.current_plan.active_node_id = node.node_id
+                knowledge_hits = state.current_plan.knowledge_refs.get(node.scenario, [])
+                payload = {"target": target, **node.payload}
+                if knowledge_hits:
+                    payload["knowledge_snippet"] = str(knowledge_hits[0].get("snippet") or "")
+                    payload["knowledge_source"] = str(knowledge_hits[0].get("source") or "")
+                return ActionRequest(
+                    tool_name=tool_name,
+                    scenario=node.scenario,
+                    objective=node.objective or state.current_plan.objective,
+                    payload=payload,
+                )
+
         for scenario in state.current_plan.candidate_paths:
             if scenario in state.current_plan.blocked_paths:
                 continue
@@ -205,8 +279,9 @@ class MainAgent:
 
 
 class AdvisorAgent:
-    def __init__(self, llm_client=None) -> None:
+    def __init__(self, llm_client=None, knowledge_base: RetrievalKnowledgeBase | None = None) -> None:
         self.llm_client = llm_client
+        self.knowledge_base = knowledge_base or RetrievalKnowledgeBase.auto()
 
     def review(self, state: RunState) -> AdvisorDecision:
         if not state.attempt_history:
@@ -260,8 +335,20 @@ class AdvisorAgent:
         recent_actions = [item.action for item in state.attempt_history[-2:]]
         repeated = len(recent_actions) == 2 and recent_actions[0] == recent_actions[1]
         reason = "最近两次动作重复失败，建议换路" if repeated else "冻结最近失败路径，避免同轮重复尝试"
+        candidate_paths: list[str] = []
+        if last_attempt.outcome == "fail":
+            category = classify_failure(last_attempt.reason, last_attempt.evidence)
+            if category in {"no_evidence", "hypothesis_failure", "path_repeated"}:
+                suggestions = self.knowledge_base.suggest_paths(
+                    snapshot=state.recon_snapshot,
+                    hint_content=state.hint_status.content,
+                )
+                candidate_paths = [
+                    f"attack:{item}" for item in suggestions if f"attack:{item}" != last_attempt.action
+                ][:2]
         return AdvisorDecision(
             blocked_paths=blocked_paths,
+            candidate_paths=candidate_paths,
             need_full_recon=False,
             reason=reason,
         )

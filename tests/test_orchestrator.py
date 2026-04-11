@@ -75,7 +75,7 @@ class OrchestratorTests(unittest.TestCase):
         self.assertTrue(any(event.message == "flag-accepted" for event in recorder.events))
         self.assertTrue(any(event.message == "challenge-stopped" for event in recorder.events))
 
-    def test_hint_is_requested_after_two_failed_rounds(self):
+    def test_hint_is_requested_after_three_failed_rounds_with_strategy(self):
         challenge = ChallengeDefinition(
             challenge_id="web-002",
             title="Hint Flow",
@@ -107,6 +107,11 @@ class OrchestratorTests(unittest.TestCase):
                         evidence="重复扫描仍无收获",
                         reason="empty-result",
                     ),
+                    ToolResponse(
+                        success=False,
+                        evidence="第三轮仍无收获",
+                        reason="empty-result",
+                    ),
                 ]
             },
             "sqlmap": {
@@ -125,7 +130,7 @@ class OrchestratorTests(unittest.TestCase):
             hints=["检查 id 参数"],
         )
 
-        state = orchestrator.run(max_cycles=20)
+        state = orchestrator.run(max_cycles=30)
 
         self.assertTrue(state.hint_status.requested)
         self.assertEqual("检查 id 参数", state.hint_status.content)
@@ -134,6 +139,51 @@ class OrchestratorTests(unittest.TestCase):
         self.assertEqual("flag{hint}", state.final_result.flag)
         self.assertEqual(["web-002"], client.stopped_challenges)
         self.assertTrue(any(event.message == "hint-fetched" for event in recorder.events))
+
+    def test_multi_flag_challenge_requires_all_flags_before_success(self):
+        challenge = ChallengeDefinition(
+            challenge_id="web-003",
+            title="Multi Flag",
+            category="web",
+            target="http://multi.local",
+            entry_url="http://multi.local",
+            known_limits=["authorized-only"],
+            expected_flag="flag{part-2}",
+            flag_count=2,
+            flag_got_count=0,
+        )
+        tools = {
+            "browser": {
+                "recon:homepage": [
+                    ToolResponse(
+                        success=True,
+                        evidence="首页发现可控 id 参数",
+                        attack_surfaces=["parameter-injection"],
+                    ),
+                    ToolResponse(
+                        success=True,
+                        evidence="继续探测第二个参数",
+                        attack_surfaces=["parameter-injection"],
+                    ),
+                ]
+            },
+            "sqlmap": {
+                "attack:parameter-injection": [
+                    ToolResponse(success=True, evidence="拿到第一个 flag", flag="flag{part-1}"),
+                    ToolResponse(success=True, evidence="拿到第二个 flag", flag="flag{part-2}"),
+                ]
+            },
+        }
+        orchestrator, client, _, recorder = self.build_orchestrator(challenge, tools)
+        client.accepted_flags = {"flag{part-1}", "flag{part-2}"}
+
+        state = orchestrator.run(max_cycles=20)
+
+        self.assertTrue(state.final_result.solved)
+        self.assertEqual("flag{part-2}", state.final_result.flag)
+        self.assertEqual(2, state.submitted_flags_count)
+        self.assertEqual(["flag{part-1}", "flag{part-2}"], client.submissions)
+        self.assertTrue(any(event.message == "flag-partial-progress" for event in recorder.events))
 
 
 if __name__ == "__main__":

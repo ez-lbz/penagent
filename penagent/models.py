@@ -58,6 +58,8 @@ class AttemptRecord:
     outcome: str
     evidence: str
     reason: str = ""
+    node_id: str = ""
+    failure_category: str = ""
 
 
 @dataclass(slots=True)
@@ -66,6 +68,9 @@ class CurrentPlan:
     candidate_paths: list[str] = field(default_factory=list)
     blocked_paths: list[str] = field(default_factory=list)
     active_path: str | None = None
+    active_node_id: str | None = None
+    task_graph: dict[str, object] = field(default_factory=dict)
+    knowledge_refs: dict[str, list[dict[str, object]]] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -126,3 +131,8 @@ class RunState:
     current_plan: CurrentPlan = field(default_factory=CurrentPlan)
     final_result: FinalResult = field(default_factory=FinalResult)
     last_response: ToolResponse | None = None
+    zone_id: str = "zone-1"
+    stage_id: str = "stage-1"
+    current_zone_progress: int = 0
+    required_flags: int = 14
+    submitted_flags_count: int = 0

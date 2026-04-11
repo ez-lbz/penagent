@@ -11,6 +11,9 @@ DEFAULT_TOOL_INDEX = {
     "attack:parameter-injection": "sqlmap",
     "attack:frontend-signature": "browser",
     "attack:multi-step-logic": "python",
+    "attack:xss-injection": "browser",
+    "attack:xxe-injection": "browser",
+    "attack:prototype-pollution": "browser",
 }
 
 
