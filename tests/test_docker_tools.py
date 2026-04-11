@@ -1,5 +1,7 @@
 ﻿import subprocess
+from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from penagent.docker_tools import DockerComposeRunner, DirsearchTool, SqlmapTool
 from penagent.models import ActionRequest
@@ -61,53 +63,62 @@ class DockerComposeRunnerTests(unittest.TestCase):
 
 class DirsearchToolTests(unittest.TestCase):
     def test_dirscan_maps_paths_found_to_tool_response(self):
-        tool = DirsearchTool(
-            runner=FakeRunner([
-                {"success": True, "stdout": '[{"status":200,"url":"http://target.local/admin/"},{"status":301,"url":"http://target.local/api/"}]'}
-            ])
+        artifact_path = Path(".artifacts/dirsearch-test.json")
+        artifact_path.parent.mkdir(parents=True, exist_ok=True)
+        artifact_path.write_text(
+            '[{"status":200,"url":"http://target.local/admin/"},{"status":301,"url":"http://target.local/api/"}]',
+            encoding="utf-8",
         )
+        tool = DirsearchTool(runner=FakeRunner([{"success": True, "stdout": ""}]))
 
-        response = tool.execute(ActionRequest(
-            tool_name="dirscan",
-            scenario="attack:homepage-no-entry",
-            objective="expand surface",
-            payload={"target": "http://target.local"},
-        ))
+        with patch("penagent.docker_tools._create_dirsearch_artifact_path", return_value=artifact_path):
+            response = tool.execute(ActionRequest(
+                tool_name="dirscan",
+                scenario="attack:homepage-no-entry",
+                objective="expand surface",
+                payload={"target": "http://target.local"},
+            ))
 
         self.assertFalse(response.success)
         self.assertEqual("paths-found", response.reason)
         self.assertIn("/admin/", response.evidence)
         self.assertIn("/api/", response.evidence)
+        self.assertFalse(artifact_path.exists())
 
     def test_dirscan_maps_empty_result(self):
-        tool = DirsearchTool(
-            runner=FakeRunner([
-                {"success": True, "stdout": '[]'}
-            ])
-        )
+        artifact_path = Path(".artifacts/dirsearch-empty.json")
+        artifact_path.parent.mkdir(parents=True, exist_ok=True)
+        artifact_path.write_text("[]", encoding="utf-8")
+        tool = DirsearchTool(runner=FakeRunner([{"success": True, "stdout": ""}]))
 
-        response = tool.execute(ActionRequest(
-            tool_name="dirscan",
-            scenario="attack:homepage-no-entry",
-            objective="expand surface",
-            payload={"target": "http://target.local"},
-        ))
+        with patch("penagent.docker_tools._create_dirsearch_artifact_path", return_value=artifact_path):
+            response = tool.execute(ActionRequest(
+                tool_name="dirscan",
+                scenario="attack:homepage-no-entry",
+                objective="expand surface",
+                payload={"target": "http://target.local"},
+            ))
 
         self.assertFalse(response.success)
         self.assertEqual("empty-result", response.reason)
+        self.assertFalse(artifact_path.exists())
 
     def test_dirscan_uses_dirsearch_runtime_command(self):
         runner = FakeRunner([
-            {"success": True, "stdout": '[]'}
+            {"success": True, "stdout": ""}
         ])
         tool = DirsearchTool(runner=runner, timeout_seconds=33)
 
-        tool.execute(ActionRequest(
-            tool_name="dirscan",
-            scenario="attack:homepage-no-entry",
-            objective="expand surface",
-            payload={"target": "http://target.local"},
-        ))
+        with patch(
+            "penagent.docker_tools._create_dirsearch_artifact_path",
+            return_value=Path(".artifacts/dirsearch-command.json"),
+        ), patch("penagent.docker_tools._read_artifact_text", return_value="[]"):
+            tool.execute(ActionRequest(
+                tool_name="dirscan",
+                scenario="attack:homepage-no-entry",
+                objective="expand surface",
+                payload={"target": "http://target.local"},
+            ))
 
         self.assertEqual(
             [
@@ -115,8 +126,12 @@ class DirsearchToolTests(unittest.TestCase):
                 "/opt/dirsearch/dirsearch.py",
                 "-u",
                 "http://target.local",
-                "--format",
+                "-e",
+                "php,html,js,txt,bak,zip",
+                "-O",
                 "json",
+                "-o",
+                "/workspace/.artifacts/dirsearch-command.json",
                 "--quiet-mode",
             ],
             runner.calls[0]["command"],

@@ -1,9 +1,11 @@
 ﻿from __future__ import annotations
 
 import json
+from pathlib import Path
 import re
 import subprocess
 from typing import Callable
+from uuid import uuid4
 
 from penagent.models import ActionRequest, ToolResponse
 
@@ -76,14 +78,19 @@ class DirsearchTool:
 
     def execute(self, request: ActionRequest) -> ToolResponse:
         target = request.payload.get("target", "").strip()
+        artifact_path = _create_dirsearch_artifact_path()
         result = self._run(
             [
                 "python3",
                 "/opt/dirsearch/dirsearch.py",
                 "-u",
                 target,
-                "--format",
+                "-e",
+                "php,html,js,txt,bak,zip",
+                "-O",
                 "json",
+                "-o",
+                f"/workspace/{artifact_path.as_posix()}",
                 "--quiet-mode",
             ],
             self.timeout_seconds,
@@ -95,7 +102,7 @@ class DirsearchTool:
                 reason=result.get("reason", "command-failed"),
             )
 
-        urls = _extract_urls_from_json(result.get("stdout", ""))
+        urls = _extract_urls_from_json(_read_artifact_text(artifact_path))
         if urls:
             return ToolResponse(False, evidence=", ".join(urls), reason="paths-found")
         return ToolResponse(False, evidence="dirscan found no useful paths", reason="empty-result")
@@ -184,3 +191,18 @@ def _extract_json_slice(text: str) -> str:
     if end < start:
         return ""
     return text[start : end + 1]
+
+
+def _create_dirsearch_artifact_path() -> Path:
+    artifacts_dir = Path(".artifacts")
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    return artifacts_dir / f"dirsearch-{uuid4().hex}.json"
+
+
+def _read_artifact_text(path: Path) -> str:
+    if not path.exists():
+        return ""
+    try:
+        return path.read_text(encoding="utf-8")
+    finally:
+        path.unlink(missing_ok=True)
