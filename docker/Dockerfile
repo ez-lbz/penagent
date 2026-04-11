@@ -36,7 +36,6 @@ RUN set -eux; \
                 iproute2 \
                 iputils-ping \
                 ca-certificates \
-                seclists \
                 wordlists; then \
             selected_mirror="${mirror}"; \
             install_complete="1"; \
