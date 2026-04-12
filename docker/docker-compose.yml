@@ -1,0 +1,12 @@
+﻿services:
+  kali-toolbox:
+    container_name: penagent-kali-toolbox
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    working_dir: /workspace
+    volumes:
+      - ../:/workspace
+    stdin_open: true
+    tty: true
+    command: ["tail", "-f", "/dev/null"]

@@ -1,0 +1,12 @@
+﻿[project]
+name = "penagent"
+version = "0.1.0"
+description = "Minimal authorized-competition penetration agent skeleton"
+requires-python = ">=3.11"
+
+[project.scripts]
+penagent = "penagent.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
