@@ -121,10 +121,13 @@ class PlatformClientTests(unittest.TestCase):
         self.assertTrue(client.has_hint())
 
         submit_ok = client.submit_flag("web-easy-01", "flag{demo}")
+        submit_detail = client.submit_flag_detail()
         hint_text = client.fetch_hint("web-easy-01")
         client.stop_challenge("web-easy-01")
 
         self.assertTrue(submit_ok)
+        self.assertTrue(submit_detail.get("correct"))
+        self.assertEqual(1, submit_detail.get("flag_got_count"))
         self.assertEqual("check robots.txt", hint_text)
         self.assertFalse(client.has_hint())
 
@@ -190,10 +193,13 @@ class PlatformClientTests(unittest.TestCase):
         self.assertTrue(client.has_hint())
 
         submit_ok = client.submit_flag("BwAMWQASB1ROWFA", "flag{ok}")
+        submit_detail = client.submit_flag_detail()
         hint_text = client.fetch_hint("BwAMWQASB1ROWFA")
         client.stop_challenge("BwAMWQASB1ROWFA")
 
         self.assertTrue(submit_ok)
+        self.assertTrue(submit_detail.get("correct"))
+        self.assertEqual(1, submit_detail.get("flag_got_count"))
         self.assertEqual("check id parameter", hint_text)
         self.assertFalse(client.has_hint())
 

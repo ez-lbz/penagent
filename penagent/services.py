@@ -25,6 +25,9 @@ class ChallengeClient(Protocol):
     def submit_flag(self, challenge_id: str, flag: str) -> bool:
         ...
 
+    def submit_flag_detail(self) -> dict[str, Any]:
+        ...
+
     def stop_challenge(self, challenge_id: str) -> None:
         ...
 
@@ -80,7 +83,13 @@ class UrllibHttpTransport:
                 raw_body = response.read().decode("utf-8")
         except urllib_error.HTTPError as exc:
             error_body = exc.read().decode("utf-8", errors="replace")
-            raise PlatformClientError(f"http {exc.code}: {error_body}") from exc
+            try:
+                error_payload = json.loads(error_body)
+            except json.JSONDecodeError:
+                raise PlatformClientError(f"http {exc.code}: {error_body}") from exc
+            code = error_payload.get("code")
+            message = error_payload.get("message", error_body)
+            raise PlatformClientError(f"http {exc.code}: code={code} message={message}") from exc
         except urllib_error.URLError as exc:
             raise PlatformClientError(f"network error: {exc.reason}") from exc
 
@@ -114,6 +123,7 @@ class HttpApiChallengeClient:
         self.rate_limiter = SimpleRateLimiter(config.min_interval_seconds)
         self._active_code: str | None = None
         self._hint_viewed = False
+        self._last_submit_result: dict[str, Any] = {}
 
     def list_challenges(self) -> dict[str, Any]:
         data = self._request("GET", "/challenges")
@@ -137,6 +147,8 @@ class HttpApiChallengeClient:
         if should_start:
             start_data = self._request("POST", "/start_challenge", {"code": challenge_code})
             entrypoints = _extract_start_entrypoints(start_data, fallback=entrypoints)
+            if not entrypoints:
+                entrypoints = self._wait_for_entrypoints(challenge_code, fallback=entrypoints)
 
         self._active_code = challenge_code
         self._hint_viewed = bool(challenge_item.get("hint_viewed", False))
@@ -156,8 +168,13 @@ class HttpApiChallengeClient:
     def submit_flag(self, challenge_id: str, flag: str) -> bool:
         data = self._request("POST", "/submit", {"code": challenge_id, "flag": flag})
         if not isinstance(data, dict):
+            self._last_submit_result = {}
             return False
+        self._last_submit_result = dict(data)
         return bool(data.get("correct", False))
+
+    def submit_flag_detail(self) -> dict[str, Any]:
+        return dict(self._last_submit_result)
 
     def stop_challenge(self, challenge_id: str) -> None:
         self._request("POST", "/stop_challenge", {"code": challenge_id})
@@ -177,15 +194,43 @@ class HttpApiChallengeClient:
         if payload is not None:
             headers["Content-Type"] = "application/json"
 
-        raw_response = self.transport.request(
-            method=method,
-            url=f"{self.config.base_url.rstrip('/')}{normalized_path}",
-            headers=headers,
-            payload=payload,
-            timeout_seconds=self.config.timeout_seconds,
-        )
+        url = f"{self.config.base_url.rstrip('/')}{normalized_path}"
+        try:
+            raw_response = self.transport.request(
+                method=method,
+                url=url,
+                headers=headers,
+                payload=payload,
+                timeout_seconds=self.config.timeout_seconds,
+            )
+        except PlatformClientError as exc:
+            if "http 429" not in str(exc):
+                raise
+            time.sleep(max(self.config.min_interval_seconds, 0.4))
+            raw_response = self.transport.request(
+                method=method,
+                url=url,
+                headers=headers,
+                payload=payload,
+                timeout_seconds=self.config.timeout_seconds,
+            )
 
         return _unwrap_platform_envelope(raw_response)
+
+    def _wait_for_entrypoints(self, challenge_code: str, fallback: list[str]) -> list[str]:
+        for _ in range(5):
+            data = self.list_challenges()
+            challenges = data.get("challenges") if isinstance(data, dict) else None
+            if not isinstance(challenges, list):
+                continue
+            for item in challenges:
+                if str(item.get("code", "")) != challenge_code:
+                    continue
+                extracted = _extract_entrypoints(item.get("entrypoint"))
+                if extracted:
+                    return extracted
+            time.sleep(max(self.config.min_interval_seconds, 0.35))
+        return fallback
 
 
 class McpToolCaller(Protocol):
@@ -225,6 +270,7 @@ class McpSdkToolCaller:
                 await session.initialize()
                 result = await session.call_tool(tool_name, arguments=arguments)
 
+        parsed_items: list[dict[str, Any]] = []
         for content in result.content:
             text = getattr(content, "text", None)
             if not text:
@@ -233,9 +279,19 @@ class McpSdkToolCaller:
                 parsed = json.loads(text)
             except json.JSONDecodeError:
                 parsed = {"message": text}
-            return _unwrap_platform_envelope(parsed)
+            unwrapped = _unwrap_platform_envelope(parsed)
+            if isinstance(unwrapped, dict):
+                parsed_items.append(unwrapped)
 
-        return {}
+        if not parsed_items:
+            return {}
+        if len(parsed_items) == 1:
+            return parsed_items[0]
+
+        merged: dict[str, Any] = {}
+        for item in parsed_items:
+            merged.update(item)
+        return merged
 
 
 @dataclass(slots=True)
@@ -261,6 +317,7 @@ class McpChallengeClient:
         self.rate_limiter = SimpleRateLimiter(min_interval_seconds)
         self._active_code: str | None = None
         self._hint_viewed = False
+        self._last_submit_result: dict[str, Any] = {}
 
     @classmethod
     def from_sdk(cls, config: McpClientConfig) -> "McpChallengeClient":
@@ -293,6 +350,8 @@ class McpChallengeClient:
         if should_start:
             start_data = self._call_tool("start_challenge", {"code": challenge_code})
             entrypoints = _extract_start_entrypoints(start_data, fallback=entrypoints)
+            if not entrypoints:
+                entrypoints = self._wait_for_entrypoints(challenge_code, fallback=entrypoints)
 
         self._active_code = challenge_code
         self._hint_viewed = bool(challenge_item.get("hint_viewed", False))
@@ -312,8 +371,13 @@ class McpChallengeClient:
     def submit_flag(self, challenge_id: str, flag: str) -> bool:
         data = self._call_tool("submit_flag", {"code": challenge_id, "flag": flag})
         if not isinstance(data, dict):
+            self._last_submit_result = {}
             return False
+        self._last_submit_result = dict(data)
         return bool(data.get("correct", False))
+
+    def submit_flag_detail(self) -> dict[str, Any]:
+        return dict(self._last_submit_result)
 
     def stop_challenge(self, challenge_id: str) -> None:
         self._call_tool("stop_challenge", {"code": challenge_id})
@@ -327,6 +391,21 @@ class McpChallengeClient:
         except Exception as exc:  # pragma: no cover - safety wrapper
             raise PlatformClientError(f"mcp tool `{tool_name}` failed: {exc}") from exc
         return _unwrap_platform_envelope(result)
+
+    def _wait_for_entrypoints(self, challenge_code: str, fallback: list[str]) -> list[str]:
+        for _ in range(5):
+            data = self.list_challenges()
+            challenges = data.get("challenges") if isinstance(data, dict) else None
+            if not isinstance(challenges, list):
+                continue
+            for item in challenges:
+                if str(item.get("code", "")) != challenge_code:
+                    continue
+                extracted = _extract_entrypoints(item.get("entrypoint"))
+                if extracted:
+                    return extracted
+            time.sleep(self.rate_limiter.min_interval_seconds if self.rate_limiter.min_interval_seconds > 0 else 0.35)
+        return fallback
 
 
 class InMemoryChallengeClient:
@@ -342,6 +421,8 @@ class InMemoryChallengeClient:
         self.submissions: list[str] = []
         self.hint_requests = 0
         self.stopped_challenges: list[str] = []
+        self._submitted_flags: set[str] = set()
+        self._last_submit_result: dict[str, Any] = {}
 
     def fetch_challenge(self) -> ChallengeDefinition:
         return self.challenge
@@ -355,7 +436,19 @@ class InMemoryChallengeClient:
 
     def submit_flag(self, challenge_id: str, flag: str) -> bool:
         self.submissions.append(flag)
-        return flag in self.accepted_flags
+        correct = flag in self.accepted_flags and flag not in self._submitted_flags
+        if correct:
+            self._submitted_flags.add(flag)
+        self._last_submit_result = {
+            "correct": correct,
+            "message": "ok" if correct else "incorrect",
+            "flag_count": max(len(self.accepted_flags), 1),
+            "flag_got_count": len(self._submitted_flags),
+        }
+        return correct
+
+    def submit_flag_detail(self) -> dict[str, Any]:
+        return dict(self._last_submit_result)
 
     def stop_challenge(self, challenge_id: str) -> None:
         self.stopped_challenges.append(challenge_id)

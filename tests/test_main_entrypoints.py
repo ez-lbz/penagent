@@ -15,7 +15,8 @@ from penagent.__main__ import (
 )
 from penagent.agents import MainAgent
 from penagent.browser_tool import AgentBrowserTool
-from penagent.docker_tools import DirsearchTool, SqlmapTool
+from penagent.docker_tools import DirsearchTool, KaliShellTool, PythonPocTool, SqlmapTool
+from penagent.http_tool import SessionAwareHttpTool
 from penagent.llm import LlmClient
 from penagent.models import ChallengeDefinition, CurrentPlan, RunState
 from penagent.tools import ScriptedTool
@@ -29,8 +30,11 @@ class MainEntrypointTests(unittest.TestCase):
     def test_runtime_registry_uses_real_docker_tools(self):
         registry = _build_runtime_registry()
         self.assertIsInstance(registry._tools["browser"], AgentBrowserTool)
+        self.assertIsInstance(registry._tools["http_request"], SessionAwareHttpTool)
         self.assertIsInstance(registry._tools["dirscan"], DirsearchTool)
         self.assertIsInstance(registry._tools["sqlmap"], SqlmapTool)
+        self.assertIsInstance(registry._tools["kali_shell"], KaliShellTool)
+        self.assertIsInstance(registry._tools["python_poc"], PythonPocTool)
         self.assertEqual("sqlmap", registry.recommend_tool("attack:parameter-injection"))
 
     def test_browser_attack_actions_use_entry_url_instead_of_raw_target(self):

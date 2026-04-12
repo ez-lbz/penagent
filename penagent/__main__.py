@@ -7,8 +7,10 @@ import os
 
 from penagent.agents import AdvisorAgent, MainAgent
 from penagent.browser_tool import AgentBrowserTool
-from penagent.docker_tools import DirsearchTool, SqlmapTool
+from penagent.docker_tools import DirsearchTool, KaliShellTool, PythonPocTool, SqlmapTool
+from penagent.http_tool import SessionAwareHttpTool
 from penagent.llm import LlmClient, LlmConfig
+from penagent.knowledge import RetrievalKnowledgeBase
 from penagent.models import ChallengeDefinition, ToolResponse
 from penagent.orchestrator import Orchestrator
 from penagent.services import (
@@ -86,7 +88,7 @@ def _build_demo_registry(mode: str = "success") -> ToolRegistry:
     if mode == "hint":
         registry.register(
             ScriptedTool(
-                name="browser",
+                name="http_request",
                 responses={
                     "recon:homepage": [
                         ToolResponse(
@@ -123,6 +125,19 @@ def _build_demo_registry(mode: str = "success") -> ToolRegistry:
         registry.register(
             ScriptedTool(
                 name="browser",
+                responses={},
+            )
+        )
+        registry.register(
+            ScriptedTool(
+                name="browser",
+                responses={
+                },
+            )
+        )
+        registry.register(
+            ScriptedTool(
+                name="http_request",
                 responses={
                     "recon:homepage": [
                         ToolResponse(
@@ -156,7 +171,7 @@ def _build_placeholder_registry() -> ToolRegistry:
     registry = ToolRegistry()
     registry.register(
         ScriptedTool(
-            name="browser",
+            name="http_request",
             responses={
                 "recon:homepage": [
                     ToolResponse(success=True, evidence="recon placeholder", attack_surfaces=["homepage-no-entry"])
@@ -164,6 +179,7 @@ def _build_placeholder_registry() -> ToolRegistry:
             },
         )
     )
+    registry.register(ScriptedTool(name="browser", responses={}))
     registry.register(
         ScriptedTool(
             name="dirscan",
@@ -180,8 +196,11 @@ def _build_placeholder_registry() -> ToolRegistry:
 def _build_runtime_registry() -> ToolRegistry:
     registry = ToolRegistry(rules=RUNTIME_TOOL_RULES)
     registry.register(AgentBrowserTool())
+    registry.register(SessionAwareHttpTool())
     registry.register(DirsearchTool())
     registry.register(SqlmapTool())
+    registry.register(KaliShellTool())
+    registry.register(PythonPocTool())
     return registry
 
 
@@ -206,7 +225,11 @@ def _build_llm_client(args: argparse.Namespace) -> LlmClient | None:
 
 def _build_agents(args: argparse.Namespace) -> tuple[MainAgent, AdvisorAgent]:
     llm_client = _build_llm_client(args)
-    return MainAgent(llm_client=llm_client), AdvisorAgent(llm_client=llm_client)
+    knowledge_base = RetrievalKnowledgeBase.auto()
+    return MainAgent(knowledge_base=knowledge_base, llm_client=llm_client), AdvisorAgent(
+        llm_client=llm_client,
+        knowledge_base=knowledge_base,
+    )
 
 
 def build_demo_orchestrator(mode: str = "success", args: argparse.Namespace | None = None) -> Orchestrator:

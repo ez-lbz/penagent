@@ -1,7 +1,7 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from penagent.agents import AdvisorAgent, MainAgent
-from penagent.knowledge import HeuristicKnowledgeBase
+from penagent.knowledge import RetrievalKnowledgeBase
 from penagent.models import Phase, RunState
 from penagent.telemetry import TraceRecorder
 
@@ -21,7 +21,7 @@ class Orchestrator:
         self.tool_registry = tool_registry
         self.evidence_store = evidence_store
         self.state_manager = state_manager
-        self.main_agent = main_agent or MainAgent(HeuristicKnowledgeBase())
+        self.main_agent = main_agent or MainAgent(RetrievalKnowledgeBase.auto())
         self.advisor_agent = advisor_agent or AdvisorAgent()
         self.recorder = recorder or TraceRecorder()
 
@@ -29,7 +29,11 @@ class Orchestrator:
         state = self.state_manager.create_state()
         self._record(state, "run-start", metadata={"max_cycles": str(max_cycles)})
         for _ in range(max_cycles):
-            if state.phase in {Phase.SUCCESS, Phase.STOPPED}:
+            if state.phase == Phase.STOPPED:
+                return state
+            if state.phase == Phase.SUCCESS:
+                if self._switch_to_next_challenge_if_available(state):
+                    continue
                 return state
             self._advance(state)
 
@@ -107,6 +111,15 @@ class Orchestrator:
             self._record(state, "no-available-action", outcome="fail")
             return
 
+        self._record(
+            state,
+            "step-selected",
+            tool=action.tool_name,
+            scenario=action.scenario,
+            outcome="next",
+            metadata={"target": action.payload.get("target", "")},
+        )
+
         response = self.tool_registry.execute(action)
         self.evidence_store.save(
             phase=Phase.EXECUTE_STEP.value,
@@ -121,7 +134,20 @@ class Orchestrator:
             tool=action.tool_name,
             scenario=action.scenario,
             outcome="success" if response.success else "fail",
+            metadata={
+                "reason": response.reason,
+                "evidence": response.evidence[:160],
+            },
         )
+        if response.flag:
+            self._record(
+                state,
+                "flag-found",
+                tool=action.tool_name,
+                scenario=action.scenario,
+                outcome="success",
+                metadata={"flag": response.flag},
+            )
 
     def _evaluate(self, state: RunState) -> None:
         response = state.last_response
@@ -151,17 +177,53 @@ class Orchestrator:
             return
 
         accepted = self.challenge_client.submit_flag(challenge.challenge_id, flag)
+        detail_getter = getattr(self.challenge_client, "submit_flag_detail", None)
+        submit_detail = detail_getter() if callable(detail_getter) else {}
+        flag_count = int(submit_detail.get("flag_count", challenge.flag_count or 1) or 1)
+        flag_got_count = int(submit_detail.get("flag_got_count", challenge.flag_got_count or 0) or 0)
+        challenge.flag_count = flag_count
+        challenge.flag_got_count = flag_got_count
         summary = "flag accepted" if accepted else "flag rejected"
         self.evidence_store.save(
             phase=Phase.EVALUATE.value,
             tool="challenge_client",
             summary=summary,
-            metadata={"flag": flag},
+            metadata={
+                "flag": flag,
+                "flag_count": str(flag_count),
+                "flag_got_count": str(flag_got_count),
+            },
         )
         if accepted:
-            self.state_manager.mark_success(state, flag)
+            self.state_manager.record_flag_accepted(state, flag)
             self._record(state, "flag-accepted", tool="challenge_client", outcome="success")
-            self._try_stop_challenge(state, challenge.challenge_id)
+            self._record(
+                state,
+                "flag-submit-result",
+                tool="challenge_client",
+                outcome="success",
+                metadata={
+                    "flag": flag,
+                    "flag_count": str(flag_count),
+                    "flag_got_count": str(flag_got_count),
+                },
+            )
+            challenge_completed = flag_got_count >= max(flag_count, 1)
+            if challenge_completed:
+                self.state_manager.mark_success(state, flag)
+                self._try_stop_challenge(state, challenge.challenge_id)
+            else:
+                state.phase = Phase.ATTACK_PLAN
+                self._record(
+                    state,
+                    "flag-partial-progress",
+                    tool="challenge_client",
+                    outcome="next",
+                    metadata={
+                        "flag_count": str(flag_count),
+                        "flag_got_count": str(flag_got_count),
+                    },
+                )
             return
         state.phase = Phase.NEXT_ROUND
         self._record(state, "flag-rejected", tool="challenge_client", outcome="fail")
@@ -211,7 +273,11 @@ class Orchestrator:
 
     def _next_round(self, state: RunState) -> None:
         self.state_manager.advance_round(state)
-        if state.consecutive_fail_rounds >= 2 and not state.hint_status.requested and self.challenge_client.has_hint():
+        if (
+            self.state_manager.should_auto_request_hint(state)
+            and not state.hint_status.requested
+            and self.challenge_client.has_hint()
+        ):
             state.phase = Phase.FETCH_HINT
             self._record(
                 state,
@@ -229,6 +295,40 @@ class Orchestrator:
             outcome="next",
             metadata={"next_phase": next_phase},
         )
+
+    def _switch_to_next_challenge_if_available(self, state: RunState) -> bool:
+        lister = getattr(self.challenge_client, "list_challenges", None)
+        if not callable(lister):
+            return False
+        try:
+            payload = lister()
+        except Exception:
+            return False
+        challenges = payload.get("challenges") if isinstance(payload, dict) else None
+        if not isinstance(challenges, list):
+            return False
+        unsolved = [
+            item
+            for item in challenges
+            if int(item.get("flag_got_count", 0) or 0) < int(item.get("flag_count", 0) or 0)
+        ]
+        if not unsolved:
+            return False
+        try:
+            next_challenge = self.challenge_client.fetch_challenge()
+        except Exception:
+            return False
+        if state.challenge and next_challenge.challenge_id == state.challenge.challenge_id:
+            return False
+        self.state_manager.switch_to_challenge(state, next_challenge)
+        self._record(
+            state,
+            "challenge-switched",
+            tool="challenge_client",
+            outcome="next",
+            metadata={"challenge_id": next_challenge.challenge_id},
+        )
+        return True
 
     def _try_stop_challenge(self, state: RunState, challenge_id: str) -> None:
         stop_handler = getattr(self.challenge_client, "stop_challenge", None)

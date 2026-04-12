@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -54,6 +55,7 @@ class AgentBrowserTool:
         cli_exists: bool | None = None,
         max_pages: int = 5,
         command_timeout_seconds: int = 20,
+        browser_args: str | None = None,
     ) -> None:
         self.name = "browser"
         self.cli_command = cli_command
@@ -61,6 +63,7 @@ class AgentBrowserTool:
         self.cli_exists = cli_exists
         self.max_pages = max_pages
         self.command_timeout_seconds = command_timeout_seconds
+        self.browser_args = browser_args if browser_args is not None else _default_browser_args()
 
     def execute(self, request: ActionRequest) -> ToolResponse:
         target = request.payload.get("target", "").strip()
@@ -119,30 +122,30 @@ class AgentBrowserTool:
     def _collect_page(self, url: str) -> PageSnapshot:
         try:
             self._execute_browser_command(
-                [self.cli_command, "open", url, "--json"],
+                self._with_browser_args([self.cli_command, "open", url, "--json"]),
                 failure_reason="navigation-failed",
             )
             title_data = self._result_data(
                 self._execute_browser_command(
-                    [self.cli_command, "get", "title", "--json"],
+                    self._with_browser_args([self.cli_command, "get", "title", "--json"]),
                     failure_reason="command-failed",
                 )
             )
             url_data = self._result_data(
                 self._execute_browser_command(
-                    [self.cli_command, "get", "url", "--json"],
+                    self._with_browser_args([self.cli_command, "get", "url", "--json"]),
                     failure_reason="command-failed",
                 )
             )
             snapshot_data = self._result_data(
                 self._execute_browser_command(
-                    [self.cli_command, "snapshot", "-i", "-c", "-d", "5", "--json"],
+                    self._with_browser_args([self.cli_command, "snapshot", "-i", "-c", "-d", "5", "--json"]),
                     failure_reason="command-failed",
                 )
             )
             eval_data = self._result_data(
                 self._execute_browser_command(
-                    [self.cli_command, "eval", JS_PAGE_PROBE, "--json"],
+                    self._with_browser_args([self.cli_command, "eval", JS_PAGE_PROBE, "--json"]),
                     failure_reason="command-failed",
                 )
             )
@@ -173,6 +176,11 @@ class AgentBrowserTool:
                 reason="command-failed",
                 evidence=self._build_unexpected_failure_evidence(error),
             ) from error
+
+    def _with_browser_args(self, command: list[str]) -> list[str]:
+        if not self.browser_args.strip():
+            return command
+        return [*command, "--args", self.browser_args]
 
     def _execute_browser_command(
         self,
@@ -422,3 +430,7 @@ class AgentBrowserTool:
         if isinstance(parsed, dict) and "success" in parsed:
             return parsed
         return {"success": True, "data": parsed}
+
+
+def _default_browser_args() -> str:
+    return os.getenv("PENAGENT_BROWSER_ARGS", "--no-sandbox").strip()
